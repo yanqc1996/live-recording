@@ -361,7 +361,7 @@ class RecorderProcess:
             except (OSError, ValueError) as exc:
                 raise RuntimeError("录制服务控制通道不可用，请重新启动录制服务") from exc
 
-    def retry_anchor(self, anchor: dict, reason: str = "手动立即重试") -> bool:
+    def retry_anchor(self, anchor: dict, reason: str = "手动立即重试", automatic: bool = False) -> bool:
         with self._lock:
             key = anchor['id']
             previous = self._room_states.get(key, {})
@@ -370,6 +370,8 @@ class RecorderProcess:
             if previous.get('state') == 'recording' and now - float(previous.get('last_file_growth_at') or 0) < self.recording_stale_threshold:
                 return False
             if now - float(previous.get('last_retry_at') or 0) < 30:
+                return False
+            if automatic and now < float(previous.get('next_retry_at') or 0):
                 return False
             url = str(anchor.get('live_url') or '')
             if not url:
@@ -392,6 +394,7 @@ class RecorderProcess:
             self._send_control({'action': 'retry', 'url': url})
             self._transition_room(key, anchor['name'], 'reconnecting', last_retry_at=now,
                                   retry_count=int(previous.get('retry_count') or 0) + 1,
+                                  next_retry_at=now + min(600, 30 * 2 ** min(int(previous.get('retry_count') or 0), 5)),
                                   error=reason + '，已唤醒该主播的录制检查')
             self._append_log(f"桌面控制台：{anchor['name']} {reason}")
             return True
@@ -406,6 +409,10 @@ class RecorderProcess:
             previous = self._room_states.get(key, {})
             if anchor.get('last_live_status') != 'live':
                 previous.pop('profile_live_since', None)
+                if anchor.get('last_live_status') == 'offline' and previous.get('state') not in {'recording', 'finalizing'}:
+                    self._transition_room(key, anchor['name'], 'waiting', error='',
+                        suspected_missed=False, retry_count=0, last_retry_at=0, next_retry_at=0,
+                        live_detected_at=0, profile_live_since=0, offline_detected_at=time.time())
                 return
             since = previous.get('profile_live_since') or time.time()
             previous['profile_checked_at'] = time.time()
@@ -421,8 +428,11 @@ class RecorderProcess:
             # session; otherwise a room still marked "waiting" may not be
             # checked by the engine for several minutes.
             current_state = self._room_states.get(key, {}).get('state')
-            if current_state in {'live', 'missed', 'reconnecting'}:
-                self.retry_anchor(anchor, '检测到开播但未正常写入，自动恢复')
+            if current_state in {'live', 'missed', 'reconnecting'} and time.time() - since >= 20:
+                if not anchor.get('live_url'):
+                    self._transition_room(key, anchor['name'], 'reconnecting', error='已检测开播，但缺少直播间地址，等待资料更新')
+                    return
+                self.retry_anchor(anchor, '检测到开播但未正常写入，自动恢复', automatic=True)
 
     @property
     def has_douyin_session(self) -> bool:
@@ -446,7 +456,8 @@ class RecorderProcess:
             key = (self.resolve_anchor_id(name) if self.resolve_anchor_id else None) or name
             self._room_state_keys[name] = key
             self._transition_room(key, name, "recording", started_at=time.time(), path=started.group("path").strip(),
-                                  last_file_size=0, last_file_growth_at=time.time(), suspected_missed=False)
+                                  last_file_size=0, last_file_growth_at=time.time(), suspected_missed=False,
+                                  error='', healthy_since=0)
             return
         completed = re.search(
             r"(?P<name>.+?)\s+\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}\s+直播录制完成",
@@ -467,7 +478,7 @@ class RecorderProcess:
                 self._transition_room(key, name, 'reconnecting',
                     error='近期检测到开播，但录制接口返回未开播，正在重新核验', path='')
                 return
-            self._transition_room(key, name, "waiting", offline_detected_at=time.time(), path="")
+            self._transition_room(key, name, "waiting", offline_detected_at=time.time(), path="", error='', suspected_missed=False)
             return
         failed = re.search(r"(?P<name>.+?)\s+\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}\s+直播录制出错", line.strip())
         if failed:
@@ -510,10 +521,13 @@ class RecorderProcess:
             previous_size = int(state.get("last_file_size") or 0)
             if size > previous_size:
                 state.update({"last_file_size": size, "last_file_growth_at": now, "updated_at": now})
+                state['healthy_since'] = state.get('healthy_since') or now
+                if now - state['healthy_since'] >= 60:
+                    state.update(retry_count=0, next_retry_at=0, last_retry_at=0, error='')
                 if state.get("state") == "reconnecting":
                     self._transition_room(key, str(state.get("name") or key), "recording", error="")
             elif now - float(state.get("last_file_growth_at") or state.get("started_at") or now) >= self.recording_stale_threshold:
-                self._transition_room(key, str(state.get("name") or key), "reconnecting", error="录像文件停止增长，正在等待拉流恢复", reconnecting_at=now)
+                self._transition_room(key, str(state.get("name") or key), "reconnecting", error="录像文件停止增长，正在等待拉流恢复", reconnecting_at=now, healthy_since=0)
 
     def _refresh_missed_recordings(self) -> None:
         now = time.time()

@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 import argparse
 import glob
+import json
 import os
+import re
 import shlex
 import subprocess
 import sys
@@ -182,8 +184,12 @@ def upload_file(
 def verify_remote_file(cli: str, local_file: Path, remote_dir: str, retries: int) -> None:
     remote_path = f"{remote_dir.rstrip('/')}/{local_file.name}"
     for attempt in range(1, retries + 1):
-        result = run_command([*cli_command(cli), "meta", remote_path])
-        if result.returncode == 0:
+        before = local_file.stat()
+        result = run_command([*cli_command(cli), "meta", remote_path, "VERIFY|$t|$s"])
+        match = re.search(r"^VERIFY\|F\|(\d+)\s*$", result.stdout, re.MULTILINE)
+        after = local_file.stat()
+        if (result.returncode == 0 and match and int(match.group(1)) == before.st_size
+                and (before.st_size, before.st_mtime_ns) == (after.st_size, after.st_mtime_ns)):
             print(f"[baidupan] verified remote file: {remote_path}")
             return
         print(f"[baidupan] remote verification failed ({attempt}/{retries}): {remote_path}")
@@ -252,7 +258,13 @@ def main() -> int:
     for file_path in files:
         print(f"  - {file_path}")
 
+    total_bytes = sum(file.stat().st_size for file in files)
+    completed_bytes = 0
     for file_path in files:
+        before_upload = file_path.stat()
+        print('[baidupan] transfer-file: ' + json.dumps({'file': file_path.name,
+              'file_bytes': before_upload.st_size, 'total_bytes': total_bytes,
+              'completed_bytes': completed_bytes}, ensure_ascii=False), flush=True)
         upload_file(
             args.bypy_bin,
             file_path,
@@ -262,6 +274,10 @@ def main() -> int:
             verbose=args.bypy_verbose,
         )
         verify_remote_file(args.bypy_bin, file_path, args.remote_dir, args.retries)
+        after_upload = file_path.stat()
+        if (before_upload.st_size, before_upload.st_mtime_ns) != (after_upload.st_size, after_upload.st_mtime_ns):
+            raise RuntimeError('上传期间本地文件发生变化，已保留本地文件')
+        completed_bytes += before_upload.st_size
         if args.delete_after_upload:
             delete_local_file(file_path)
 

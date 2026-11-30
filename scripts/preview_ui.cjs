@@ -10,6 +10,11 @@ const state = { anchors, settings: {}, status: { running: true, room_states: { 0
 const mediaFiles = [0,1,2].map(i=>({path:`/preview/recording_${i}.mp4`,name:i===1?'小婷winko_2026-11-26_完整录像_用很长的文件名称检查小窗口下是否正确省略.mp4':`小婷winko_2026-11-26_00${i}.mp4`,modified:now,size:3*1024**3,kind:'video',source:'recording',integrity:{status:i===1?'warning':'healthy',duration_seconds:3600,warning:i===1?'部分分段时间戳存在跳变，建议播放确认。':''},upload_status:i===2?'paused':'success'}));
 const library = {total_files:3,total_anchors:1,total_size:9*1024**3,anchors:[{anchor:'小婷winko',folder:'/preview',total_files:3,total_size:9*1024**3,video_count:3,audio_count:0,files:mediaFiles,recording_sessions:[]}]};
 state.baidupan={config:{enabled:true,auto_upload:true,delete_after_upload:true,keep_local_days:1,max_concurrent_uploads:3},auth:{status:'authorized'},queue:[{id:'preview',record_name:'小婷winko',status:'success',file_size:3*1024**3,remote_dir:'/apps/LiveRecorder/小婷winko'}]};
+state.baidupan.tasks=[
+  {id:'upload-live',name:'小婷winko · 完整录像',status:'uploading',active:true,phase:'正在核对网盘文件与本地指纹',percent:73,speed_bps:1048576,eta_seconds:180},
+  {id:'upload-failed',name:'hillusion · 待重试录像',status:'failed',active:false,phase:'上传失败',error:'网盘文件未确认或大小不一致，已保留本地文件'},
+  {id:'upload-retained',name:'已上传的场次',status:'success',active:false,phase:'保留期内，到期后复核清理',cleanup_due_at:now+3600}
+];
 mediaFiles[0].archive_detail={upload_evidence:'task',cleanup_due_at:now+3600,remote_checked_at:now-600};
 mediaFiles[1].archive_detail={upload_evidence:'history'};
 mediaFiles[2].archive_detail={upload_evidence:'task'};
@@ -60,6 +65,14 @@ app.whenReady().then(async () => {
   try {
     await shot('dashboard', 'record');
     if (!await win.webContents.executeJavaScript(`document.querySelectorAll('.roomStatusList .roomCard').length===4 && !document.querySelector('.roomStatusList').textContent.includes('叫我小榕')`)) throw new Error('Dashboard includes an unmonitored anchor');
+    for (const width of [1280,390]) {
+      await shot(`tasks-${width}`, 'record', width, 900);
+      await win.webContents.executeJavaScript(`Array.from(document.querySelectorAll('.workspaceActions button')).find(el=>el.textContent.startsWith('任务')).click()`);
+      await settle();
+      if (!await win.webContents.executeJavaScript(`document.querySelector('.uploadTasksPanel')?.textContent.includes('73%') && document.querySelector('.uploadTasksPanel').textContent.includes('本地文件不会因这次失败被清理') && document.querySelector('.uploadTasksPanel').textContent.includes('本地保留至')`)) throw new Error('Unified upload lifecycle or actual progress missing');
+      if (!await win.webContents.executeJavaScript(`Array.from(document.querySelectorAll('.mantine-Drawer-content')).every(el=>el.scrollWidth<=el.clientWidth+2)`)) throw new Error('Task drawer overflows');
+      await fs.promises.writeFile(path.join(output,`tasks-${width}.png`),(await win.webContents.capturePage()).toPNG());
+    }
     await shot('interaction', 'interact');
     await win.webContents.executeJavaScript(`document.querySelector('.anchorPicker input').click()`);
     await settle();

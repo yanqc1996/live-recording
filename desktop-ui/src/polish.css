@@ -1,4 +1,6 @@
 /* Final layout rules shared by the desktop workspace and floating controls. */
+.uploadTaskItem { padding: 12px 0; border-bottom: 1px solid var(--mantine-color-default-border); min-width: 0; }
+.uploadTaskError { overflow-wrap: anywhere; }
 .sessionCard { flex-wrap: wrap; cursor: default; }
 .sessionCard > .grow { min-width: 160px; }
 .sessionArchiveSummary { flex-basis: 100%; padding-left: 44px; overflow-wrap: anywhere; }

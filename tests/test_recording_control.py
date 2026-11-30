@@ -131,6 +131,43 @@ class EngineControlTest(unittest.TestCase):
 
 
 class RecoveryTest(unittest.TestCase):
+    def test_sustained_file_growth_resets_recovery_backoff(self):
+        recorder = self.recorder()
+        recorder._transition_room('a', 'creator', 'recording', path='/tmp/record.ts',
+                                  last_file_size=0, last_file_growth_at=999,
+                                  retry_count=5, next_retry_at=9999, error='old failure')
+        for now, size in [(1000, 1), (1030, 2), (1061, 3)]:
+            with patch('desktop_core.time.time', return_value=now), patch.object(recorder, '_recording_size', return_value=size):
+                recorder._refresh_room_health()
+        state = recorder._room_states['a']
+        self.assertEqual(state['retry_count'], 0)
+        self.assertEqual(state['next_retry_at'], 0)
+        self.assertEqual(state['error'], '')
+
+    def test_automatic_recovery_backoff_and_offline_reset(self):
+        recorder = self.recorder()
+        anchor = {'id': 'a', 'name': 'creator', 'live_url': 'https://live.douyin.com/a', 'last_live_status': 'live'}
+        for now in (1000, 1021, 1052, 1083, 1114):
+            with patch('desktop_core.time.time', return_value=now):
+                recorder.observe_anchor(anchor)
+        self.assertEqual(recorder.process.stdin.write.call_count, 3)
+        self.assertGreater(recorder._room_states['a']['next_retry_at'], 1114)
+        with patch('desktop_core.time.time', return_value=1115):
+            recorder.observe_anchor({**anchor, 'last_live_status': 'offline'})
+        state = recorder._room_states['a']
+        self.assertEqual(state['state'], 'waiting')
+        self.assertEqual(state['error'], '')
+        self.assertEqual(state['retry_count'], 0)
+
+    def test_missing_room_address_does_not_raise_or_send_retry(self):
+        recorder = self.recorder()
+        anchor = {'id': 'a', 'name': 'creator', 'last_live_status': 'live'}
+        for now in (1000, 1121):
+            with patch('desktop_core.time.time', return_value=now):
+                recorder.observe_anchor(anchor)
+        recorder.process.stdin.write.assert_not_called()
+        self.assertIn('缺少直播间地址', recorder._room_states['a']['error'])
+
     def test_waiting_log_does_not_override_recent_live_evidence(self):
         recorder = self.recorder()
         recorder.resolve_anchor_id = lambda name: 'a'

@@ -97,6 +97,11 @@ class BaiduPanUploadManagerTest(unittest.TestCase):
             restarted = BaiduPanUploadManager(root, root)
             with patch('desktop_baidupan.time.time', return_value=time.time()+86401):
                 restarted.status()
+                self.assertTrue(video.exists())
+                with patch('desktop_baidupan.subprocess.run') as remote:
+                    remote.return_value.returncode = 0
+                    remote.return_value.stdout = 'CLEANUP|F|5\n'
+                    restarted._verify_history_cleanup(list(restarted._load_cleanup().values()))
             self.assertFalse(video.exists())
             self.assertFalse(segment.exists())
             self.assertEqual(restarted._load_cleanup(), {})
@@ -177,11 +182,13 @@ class BaiduPanUploadManagerTest(unittest.TestCase):
             manager = BaiduPanUploadManager(root, root, before_upload=fail)
             item = manager.enqueue_recording(str(video), record_name='主播')
             claimed = manager._claim_pending_items(1)[0]
-            with patch('desktop_baidupan.subprocess.Popen') as process:
+            with patch('desktop_baidupan.subprocess.Popen') as process, patch('desktop_baidupan.subprocess.run') as remote:
+                remote.return_value.returncode = 0
+                remote.return_value.stdout = 'CLEANUP|F|5\n'
                 process.return_value.stdout = iter([])
                 process.return_value.wait.return_value = 0
                 manager._run_item(claimed)
-                process.assert_called_once()
+                self.assertEqual(process.call_count, 1)
             saved = manager._load_queue()[0]
             self.assertEqual(saved['status'], 'success')
             self.assertIn('转写失败', saved['transcription_error'])
@@ -286,7 +293,7 @@ class BaiduPanUploadManagerTest(unittest.TestCase):
             self.assertEqual([item["status"] for item in queue], ["uploading", "uploading", "pending"])
             self.assertEqual([item["attempts"] for item in queue], [1, 1, 0])
 
-    def test_verified_upload_can_cleanup_local_file(self):
+    def test_legacy_verified_flag_without_fingerprint_does_not_cleanup_local_file(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             video = root / "recording.mp4"
@@ -305,8 +312,8 @@ class BaiduPanUploadManagerTest(unittest.TestCase):
 
             status = manager.status()
 
-            self.assertFalse(video.exists())
-            self.assertTrue(status["queue"][0]["local_deleted"])
+            self.assertTrue(video.exists())
+            self.assertFalse(status["queue"][0].get("local_deleted", False))
 
     def test_unverified_upload_never_deletes_local_file(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -364,6 +371,9 @@ class BaiduPanUploadManagerTest(unittest.TestCase):
             manager._save_queue([{
                 "id": "segments",
                 "status": "success",
+                "file_snapshots": manager._file_snapshot([str(first), str(second)]),
+                "verification_version": 1,
+                "remote_checked_at": int(time.time()),
                 "remote_verified": True,
                 "delete_after_upload": True,
                 "keep_local_days": 0,

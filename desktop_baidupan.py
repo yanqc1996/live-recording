@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import glob
 import os
 import re
 import shlex
@@ -280,21 +281,28 @@ class BaiduPanUploadManager:
             self._cleanup_worker = threading.Thread(target=self._verify_history_cleanup, args=(candidates,), daemon=True)
             self._cleanup_worker.start()
 
+    def _verify_remote_paths(self, item: dict, paths: list[str], snapshots: dict) -> None:
+        if not paths:
+            raise ValueError('没有可核验的上传文件，已保留本地文件')
+        for value in paths:
+            expected = snapshots.get(value)
+            if not expected or expected[0] <= 0 or not item.get('remote_dir'):
+                raise ValueError('缺少上传文件指纹或网盘目录，已保留本地文件')
+            remote = f"{item['remote_dir'].rstrip('/')}/{Path(value).name}"
+            result = subprocess.run([*bypy_command(self.load_config()['bypy_bin']), 'meta', remote,
+                                     'CLEANUP|$t|$s'], cwd=self.project_root, capture_output=True,
+                                    text=True, timeout=60, check=False)
+            match = re.search(r'^CLEANUP\|F\|(\d+)\s*$', result.stdout, re.MULTILINE)
+            if result.returncode or not match or int(match.group(1)) != expected[0]:
+                raise ValueError('网盘文件未确认或大小不一致，已保留本地文件')
+
     def _verify_history_cleanup(self, candidates: list[dict]) -> None:
         for item in candidates:
             if self._stop.is_set():
                 return
             error = ""
             try:
-                path = Path(item["save_file_path"])
-                remote = f"{item['remote_dir'].rstrip('/')}/{path.name}"
-                result = subprocess.run([*bypy_command(self.load_config()["bypy_bin"]), "meta", remote,
-                                         "CLEANUP|$t|$s"], cwd=self.project_root, capture_output=True,
-                                        text=True, timeout=60, check=False)
-                match = re.search(r"^CLEANUP\|F\|(\d+)\s*$", result.stdout, re.MULTILINE)
-                expected = item["file_snapshots"][str(path)][0]
-                if result.returncode or not match or int(match.group(1)) != expected:
-                    raise ValueError("网盘文件未确认或大小不一致，已保留本地文件")
+                self._verify_remote_paths(item, item.get('uploaded_files') or [item['save_file_path']], item.get('file_snapshots') or {})
             except Exception as exc:
                 error = str(exc)
             with self._lock:
@@ -302,11 +310,14 @@ class BaiduPanUploadManager:
                 current = ledger.get(item["id"])
                 if not current:
                     continue
+                if current.get('file_snapshots') != item.get('file_snapshots') or current.get('updated_at') != item.get('updated_at'):
+                    continue
                 current["cleanup_error"] = error
                 if error:
                     current["next_check_at"] = time.time() + 3600
+                    current.update(remote_verified=False, verification_version=0, needs_remote_check=True)
                 else:
-                    current.update(remote_verified=True, needs_remote_check=False, remote_checked_at=int(time.time()))
+                    current.update(remote_verified=True, needs_remote_check=False, remote_checked_at=int(time.time()), verification_version=1)
                 _atomic_json(self.cleanup_path, ledger)
             if error:
                 self._append_log(f"历史录像清理暂停：{item['save_file_path']} · {error}")
@@ -376,6 +387,7 @@ class BaiduPanUploadManager:
             queue = self._load_queue()
             cleanup = self._load_cleanup()
         return {
+            "tasks": self.task_snapshot(queue, cleanup),
             "cleanup_pending": len(cleanup),
             "cleanup_needs_verification": sum(bool(item.get("needs_remote_check")) for item in cleanup.values()),
             "cleanup_errors": [{"path": item.get("save_file_path"), "error": item["cleanup_error"]}
@@ -390,6 +402,45 @@ class BaiduPanUploadManager:
             "progress": dict(next(iter(self._progresses.values()), {"item_id": "", "file": "", "percent": 0})),
             "progresses": [dict(progress) for progress in self._progresses.values()],
         }
+
+    def task_snapshot(self, queue: list[dict], cleanup: dict) -> list[dict]:
+        """One durable task per upload, including retained cleanup obligations."""
+        config = self.load_config()
+        items = {item['id']: dict(item) for item in queue}
+        for key, value in cleanup.items():
+            if key not in items or items[key].get('status') == 'success':
+                items[key] = {**items.get(key, {}), **value}
+        result = []
+        now = time.time()
+        for key, item in items.items():
+            status = item.get('status', 'pending')
+            progress = dict(self._progresses.get(key, {}))
+            due = int(item.get('updated_at') or item.get('created_at') or 0) + int(item.get('keep_local_days') or 0) * 86400
+            error = item.get('cleanup_error') or item.get('error') or ''
+            phase = {'pending': '等待上传', 'uploading': progress.get('stage') or '正在上传',
+                     'paused': '上传已暂停', 'failed': '上传失败', 'cancelled': '已取消'}.get(status, '已完成')
+            active = status in {'pending', 'uploading'}
+            if status == 'success':
+                if item.get('local_deleted'):
+                    phase = '已归档并清理本地'
+                elif error:
+                    phase = '本地已保留，需要处理'
+                elif not config.get('delete_after_upload') or not item.get('delete_after_upload'):
+                    phase = '已上传，保留本地'
+                elif due > now:
+                    phase = '保留期内，到期后复核清理'
+                elif item.get('needs_remote_check') or item.get('verification_version') != 1:
+                    phase = '等待网盘复核，暂不删除'
+                    active = bool(config.get('enabled') and not config.get('paused') and item.get('next_check_at', 0) <= now)
+                else:
+                    phase = '已复核，等待本地清理'
+            result.append({'id': key, 'name': item.get('record_name') or Path(item.get('save_file_path') or '').name,
+                           'status': status, 'phase': phase, 'active': active, 'error': error,
+                           'percent': progress.get('percent'), 'speed_bps': progress.get('speed_bps'),
+                           'eta_seconds': progress.get('eta_seconds'), 'file_size': item.get('file_size', 0),
+                           'cleanup_due_at': due if status == 'success' and not item.get('local_deleted') else 0,
+                           'updated_at': item.get('updated_at') or item.get('created_at', 0)})
+        return sorted(result, key=lambda t: (not t['active'], not bool(t['error']), -t['updated_at']))
 
     def set_paused(self, paused: bool) -> dict:
         config = self.load_config()
@@ -599,6 +650,12 @@ class BaiduPanUploadManager:
             if not item:
                 raise IndexError("上传任务不存在")
             item.update({"status": "pending", "error": "", "updated_at": int(time.time())})
+            item.update(remote_verified=False, remote_checked_at=0, verification_version=0,
+                        uploaded_files=[], file_snapshots={}, local_deleted=False,
+                        cleanup_error='', needs_remote_check=False, next_check_at=0)
+            ledger = self._load_cleanup()
+            ledger.pop(item_id, None)
+            _atomic_json(self.cleanup_path, ledger)
             self._save_queue(queue)
         self._ensure_worker()
         return item
@@ -700,6 +757,18 @@ class BaiduPanUploadManager:
         return claimed
 
     def _run_item(self, item: dict) -> None:
+        primary = str(item.get('save_file_path') or '')
+        pattern = re.sub(r'%0?\d*d', '*', primary)
+        if item.get('split_video_by_time'):
+            source = Path(primary)
+            prefix = source.name.split('%03d', 1)[0] if '%03d' in source.name else source.stem
+            pattern = str(source.parent / f'{prefix}*{source.suffix}')
+        source_files = sorted(glob.glob(pattern)) if '*' in pattern else [primary]
+        converted_files = sorted(glob.glob(str(Path(pattern).with_suffix('.mp4'))))
+        preferred = converted_files if item.get('converts_to_mp4') and str(item.get('save_type')).upper() == 'TS' and converted_files else source_files
+        candidates = source_files + converted_files + list(item.get('cleanup_paths') or [])
+        initial_snapshots = self._file_snapshot(candidates)
+        expected_uploads = [value for value in preferred if value in initial_snapshots]
         if getattr(sys, "frozen", False):
             cmd = [sys.executable, "--upload-to-baidupan"]
         else:
@@ -773,6 +842,17 @@ class BaiduPanUploadManager:
             for line in process.stdout:
                 tail.append(line.rstrip())
                 self._append_log(line)
+                if line.startswith('[baidupan] transfer-file: '):
+                    try:
+                        detail = json.loads(line.split(': ', 1)[1])
+                        with self._lock:
+                            self._progresses[item['id']].update(
+                                file=str(detail['file']),
+                                file_bytes=max(0, int(detail['file_bytes'])),
+                                total_bytes=max(0, int(detail['total_bytes'])),
+                                completed_bytes=max(0, int(detail['completed_bytes'])))
+                    except (ValueError, KeyError, TypeError):
+                        pass
                 uploaded = re.search(r"^\[baidupan\] uploaded: (.+?) -> ", line.rstrip())
                 if uploaded:
                     uploaded_files.append(uploaded.group(1))
@@ -783,11 +863,12 @@ class BaiduPanUploadManager:
                             progress = self._progresses[item["id"]]
                             value = int(percent.group(1))
                             elapsed = max(0.1, time.time() - float(progress.get("started_at") or time.time()))
-                            size = int(item.get("file_size") or 0)
-                            completed = size * value / 100
+                            size = int(progress.get('total_bytes') or item.get("file_size") or 0)
+                            completed = int(progress.get('completed_bytes') or 0) + int(progress.get('file_bytes') or size) * value / 100
+                            overall = min(100, max(0, completed * 100 / size)) if size else value
                             speed = completed / elapsed if completed > 0 else 0
                             progress.update({
-                                "percent": value,
+                                "percent": overall,
                                 "stage": "正在确认远端文件" if value >= 100 else "正在上传",
                                 "speed_bps": int(speed),
                                 "eta_seconds": int((size - completed) / speed) if speed > 0 and value < 100 else 0 if value >= 100 else None,
@@ -797,7 +878,18 @@ class BaiduPanUploadManager:
             if current_status in {"paused", "cancelled"}:
                 return
             if return_code == 0:
-                self._finish_item(item["id"], "success", "", remote_verified=True, uploaded_files=uploaded_files)
+                if uploaded_files and set(uploaded_files) != set(expected_uploads):
+                    raise ValueError('实际上传清单与录制文件清单不一致，已保留全部本地文件')
+                uploaded_files = list(dict.fromkeys(expected_uploads))
+                self._progresses[item['id']]['stage'] = '正在核对网盘文件与本地指纹'
+                self._verify_remote_paths(item, uploaded_files, initial_snapshots)
+                if self._queue_status(item['id']) in {'paused', 'cancelled'}:
+                    return
+                current = self._file_snapshot(list(initial_snapshots))
+                if current != initial_snapshots:
+                    raise ValueError('上传过程中本地文件发生变化，已保留本地文件')
+                self._finish_item(item["id"], "success", "", remote_verified=True, uploaded_files=uploaded_files,
+                                  file_snapshots=initial_snapshots)
                 self._append_log(f"上传完成：{item.get('save_file_path')}")
                 self._cleanup_uploaded_files()
             else:
@@ -812,7 +904,7 @@ class BaiduPanUploadManager:
                 self._active_processes.pop(item["id"], None)
                 self._progresses.pop(item["id"], None)
 
-    def _finish_item(self, item_id: str, status: str, error: str, remote_verified: bool = False, uploaded_files: list[str] | None = None) -> None:
+    def _finish_item(self, item_id: str, status: str, error: str, remote_verified: bool = False, uploaded_files: list[str] | None = None, file_snapshots: dict | None = None) -> None:
         with self._lock:
             queue = self._load_queue()
             for item in queue:
@@ -821,6 +913,9 @@ class BaiduPanUploadManager:
                     item["error"] = error
                     item["updated_at"] = int(time.time())
                     item["remote_verified"] = bool(remote_verified)
+                    if remote_verified:
+                        item.update(remote_checked_at=int(time.time()), verification_version=1)
+                        item['file_snapshots'] = file_snapshots if file_snapshots is not None else self._file_snapshot([*(uploaded_files or []), *(item.get('cleanup_paths') or [])])
                     if uploaded_files:
                         item["uploaded_files"] = list(dict.fromkeys(uploaded_files))
                         history = self._load_history()
@@ -841,7 +936,8 @@ class BaiduPanUploadManager:
             for queued in queue:
                 if queued.get("id") in ledger:
                     queued.setdefault("file_snapshots", ledger[queued["id"]].get("file_snapshots", {}))
-                entries[queued["id"]] = queued
+                retained = ledger.get(queued['id'], {})
+                entries[queued["id"]] = {**queued, **retained} if queued.get('status') == 'success' and retained.get('updated_at') == queued.get('updated_at') else queued
             protected = {str(p) for queued in queue if queued.get("status") in {"pending", "uploading", "paused"}
                          for p in [*(queued.get("uploaded_files") or [queued.get("save_file_path")]),
                                    *(queued.get("cleanup_paths") or [])] if p}
@@ -863,6 +959,11 @@ class BaiduPanUploadManager:
                     continue
                 snapshots = item.get("file_snapshots")
                 current_snapshots = self._file_snapshot([str(path) for path in existing])
+                if existing and not snapshots:
+                    item.update(cleanup_error='缺少原始文件指纹，需重新上传后清理', needs_remote_check=False)
+                    ledger[item['id']] = dict(item)
+                    ledger_changed = True
+                    continue
                 if snapshots is not None and any(snapshots.get(str(path)) != current_snapshots.get(str(path))
                                                  or str(path) not in current_snapshots for path in existing):
                     message = "本地文件在上传后发生变化，已跳过清理"
@@ -881,6 +982,11 @@ class BaiduPanUploadManager:
                     threshold = int(item.get("cleanup_below_free_gb") or 0) * 1024 ** 3
                     if threshold and shutil.disk_usage(existing[0].parent).free >= threshold:
                         continue
+                    if item.get('verification_version') != 1 or now - float(item.get('remote_checked_at') or 0) > 300:
+                        item.update(needs_remote_check=True)
+                        ledger[item['id']] = dict(item)
+                        ledger_changed = True
+                        continue
                 try:
                     for path in existing:
                         path.unlink()
@@ -897,6 +1003,10 @@ class BaiduPanUploadManager:
                         ledger[item["id"]] = item
                         ledger_changed = True
             if changed:
+                for queued in queue:
+                    merged = entries.get(queued['id'], {})
+                    if queued.get('status') == 'success' and merged.get('updated_at') == queued.get('updated_at'):
+                        queued.update(merged)
                 self._save_queue(queue)
             if ledger_changed:
                 _atomic_json(self.cleanup_path, ledger)
