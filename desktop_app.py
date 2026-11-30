@@ -484,6 +484,9 @@ class AppState:
             for item in anchor.get("files", []):
                 item["integrity"] = results.get(str(Path(item["path"]).resolve()))
             for session in anchor.get("recording_sessions", []):
+                # Session history includes files beyond the media browser's per-anchor limit.
+                for item in session.get("files", []):
+                    item["integrity"] = results.get(str(Path(item["path"]).resolve()))
                 session["gifts"] = self.gifts.stats(
                     anchor_name=str(anchor.get("anchor") or ""),
                     started_at=max(0, float(session.get("started_at") or 0) - 30),

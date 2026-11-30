@@ -98,6 +98,13 @@ app.whenReady().then(async () => {
     await shot('dashboard', 'record');
     if (!await win.webContents.executeJavaScript(`document.querySelectorAll('.roomStatusList .roomCard').length===4 && !document.querySelector('.roomStatusList').textContent.includes('叫我小榕')`)) throw new Error('Dashboard includes an unmonitored anchor');
     for (const width of [1280,390]) {
+      await shot(`data-board-${width}`, 'data', width);
+      if (!await win.webContents.executeJavaScript(`document.body.textContent.includes('场次明细') && document.body.textContent.includes('已保存弹幕')`)) throw new Error('Missing data board');
+      await win.webContents.executeJavaScript(`Array.from(document.querySelectorAll('button')).find(b=>b.textContent==='场次详情').click()`);
+      await settle();
+      if (!await win.webContents.executeJavaScript(`document.body.textContent.includes('音视频与归档')`)) throw new Error('Missing session details');
+    }
+    for (const width of [1280,390]) {
       await shot(`tasks-${width}`, 'record', width, 900);
       await win.webContents.executeJavaScript(`Array.from(document.querySelectorAll('.workspaceActions button')).find(el=>el.textContent.startsWith('任务')).click()`);
       await settle();
