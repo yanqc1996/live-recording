@@ -74,6 +74,21 @@ async function verifyQuietStartup(version, commit) {
   }
 }
 
+async function restoreMonitoring(api, shouldRun) {
+  let state = await api('/api/state');
+  if (shouldRun && !state.status?.running) {
+    try { await api('/api/start', { settings: state.settings || {} }); }
+    catch (error) {
+      // Login auto-start may win the race after our status read.
+      state = await api('/api/state');
+      if (!state.status?.running) throw error;
+    }
+    state = await api('/api/state');
+    if (!state.status?.running) throw new Error('巡检未恢复');
+  }
+  return state;
+}
+
 async function ready(version, commit) {
   return until(async () => {
     try {
@@ -185,9 +200,7 @@ async function main() {
     await launchHidden();
     const current = await ready(version, commit);
     await verifyQuietStartup(version, commit);
-    if (wasRunning && !current.state.status?.running) await current.api('/api/start', { settings: current.state.settings || {} });
-    const verified = await current.api('/api/state');
-    if (wasRunning && !verified.status?.running) throw new Error('巡检未恢复');
+    const verified = await restoreMonitoring(current.api, wasRunning);
     const dist = path.join(root, 'dist');
     for (const name of fs.readdirSync(dist)) {
       const match = name.match(/^Live Studio-(\d+\.\d+\.\d+)-arm64(?:-mac\.zip|\.dmg)(?:\.blockmap)?$/);
@@ -206,12 +219,11 @@ async function main() {
       await launchHidden();
       const previousVersion = (await exec('/usr/libexec/PlistBuddy', ['-c', 'Print :CFBundleShortVersionString', path.join(installed, 'Contents/Info.plist')])).stdout.trim();
       const previous = await ready(previousVersion);
-      if (wasRunning && !previous.state.status?.running) await previous.api('/api/start', { settings: previous.state.settings || {} });
+      await restoreMonitoring(previous.api, wasRunning);
       console.error('已在后台恢复旧版。');
     } else if (stopped && wasRunning && await runningPid()) {
       const api = await apiFor(await runningPid());
-      const state = await api('/api/state');
-      if (!state.status?.running) await api('/api/start', { settings: state.settings || {} });
+      await restoreMonitoring(api, wasRunning);
     }
     throw error;
   } finally {
@@ -224,4 +236,4 @@ async function main() {
 }
 
 if (require.main === module) main().catch(error => { console.error(error.message); process.exitCode = 1; });
-module.exports = { assertIdle, launchHidden, APP_PROCESS_PATTERN, assertQuietProof };
+module.exports = { assertIdle, launchHidden, APP_PROCESS_PATTERN, assertQuietProof, restoreMonitoring };

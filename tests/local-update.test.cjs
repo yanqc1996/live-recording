@@ -3,7 +3,23 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
-const { assertIdle, launchHidden, APP_PROCESS_PATTERN, assertQuietProof } = require('../scripts/update_local.cjs');
+const { assertIdle, launchHidden, APP_PROCESS_PATTERN, assertQuietProof, restoreMonitoring } = require('../scripts/update_local.cjs');
+
+test('monitor restoration accepts concurrent auto-start but does not hide real failures', async () => {
+  let running = false;
+  const api = async route => {
+    if (route === '/api/start') { running = true; throw new Error('already started'); }
+    return { status: { running }, settings: {} };
+  };
+  assert.equal((await restoreMonitoring(api, true)).status.running, true);
+  let starts = 0;
+  await restoreMonitoring(async route => { if (route === '/api/start') starts++; return { status: { running: true } }; }, true);
+  assert.equal(starts, 0);
+  await assert.rejects(restoreMonitoring(async route => {
+    if (route === '/api/start') throw new Error('real failure');
+    return { status: { running: false } };
+  }, true), /real failure/);
+});
 
 test('process detection includes hidden startup arguments but not helpers', () => {
   const pattern = new RegExp(APP_PROCESS_PATTERN);
