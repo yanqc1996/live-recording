@@ -2,6 +2,7 @@ import unittest
 import json
 import threading
 import urllib.request
+import urllib.error
 from http.server import ThreadingHTTPServer
 
 from desktop_app import AppState, make_handler
@@ -12,17 +13,17 @@ from pathlib import Path
 
 
 class AnchorPresenceTests(unittest.TestCase):
-    def test_uploads_do_not_enable_automatic_transcription(self):
+    def test_application_has_no_transcription_worker_or_upload_hook(self):
         with ExitStack() as stack:
             dependencies = ['RoomStore', 'AnchorStore', 'SettingsStore', 'UpdateManager',
                             'RecentRecordingCache', 'MediaIntegrityStore', 'RecorderProcess',
                             'GiftLedger', 'LazyDouyinInteraction', 'WorkPullManager',
-                            'TranscriptionManager', 'BaiduPanUploadManager', 'RecordingTaskQueue']
+                            'BaiduPanUploadManager', 'RecordingTaskQueue']
             mocks = {name: stack.enter_context(patch('desktop_app.' + name)) for name in dependencies}
-            stack.enter_context(patch.object(AppState, 'output_path', return_value=Path('/tmp/manual-transcription-test')))
-            AppState()
+            stack.enter_context(patch.object(AppState, 'output_path', return_value=Path('/tmp/recorder-init-test')))
+            state = AppState()
             self.assertNotIn('before_upload', mocks['BaiduPanUploadManager'].call_args.kwargs)
-            mocks['TranscriptionManager'].return_value.archive_before_upload.assert_not_called()
+            self.assertFalse(hasattr(state, 'transcriptions'))
 
     def test_presence_checks_disabled_anchors_without_starting_recording(self):
         for running in (False, True):
@@ -254,6 +255,29 @@ class AppStateRecordingUploadTest(unittest.TestCase):
 
 
 class AnchorStatusRouteTest(unittest.TestCase):
+    def test_removed_transcription_endpoints_return_not_found(self):
+        server = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(object(), "test-token"))
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            for method, suffix in [('GET', ''), ('GET', '/search'), ('POST', '/model'),
+                                   ('POST', '/start'), ('POST', '/cancel')]:
+                with self.subTest(method=method, suffix=suffix):
+                    request = urllib.request.Request(
+                        f"http://127.0.0.1:{server.server_port}/api/transcriptions{suffix}",
+                        data=b'{}' if method == 'POST' else None,
+                        headers={"Content-Type": "application/json", "X-LiveRecorder-Token": "test-token"},
+                        method=method,
+                    )
+                    with self.assertRaises(urllib.error.HTTPError) as error:
+                        urllib.request.urlopen(request, timeout=5)
+                    self.assertEqual(error.exception.code, 404)
+                    error.exception.close()
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=2)
+
     def test_check_live_is_not_treated_as_anchor_id(self):
         class State:
             def check_anchors_live_status(self):

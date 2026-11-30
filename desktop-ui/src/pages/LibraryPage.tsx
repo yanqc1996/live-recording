@@ -1,10 +1,9 @@
-import { Accordion, Badge, Button, Drawer, Group, Progress, SegmentedControl, Select, SimpleGrid, Switch, Text, TextInput } from '@mantine/core';
+import { Badge, Button, Drawer, Group, Progress, SegmentedControl, Select, SimpleGrid, Switch, Text, TextInput } from '@mantine/core';
 import { CloudUpload, Combine, Copy, FolderOpen, Headphones, Play, RefreshCw, Video } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { api, mediaAudioPreviewUrl, mediaPreviewUrl } from '../api';
 import { Empty, PageGrid, Panel, StatusBadge, formatBytes } from '../components';
 import type { AppState } from '../types';
-import { TranscriptionPanel } from '../TranscriptionPanel';
 import { MediaFileCard } from '../MediaFileCard';
 import { archivePresentation } from '../archivePresentation';
 
@@ -42,7 +41,6 @@ export function LibraryPage({ state, refresh, notify }: { state: AppState; refre
     {loadError&&<Text size="sm" c="red" mb="sm" role="alert">{loadError}，请点击刷新重试。</Text>}
     <SimpleGrid className="libraryStats" cols={3} mb="md"><div className="stat"><Text size="xl" fw={800}>{library.total_anchors || 0}</Text><Text size="xs" c="dimmed">主播</Text></div><div className="stat"><Text size="xl" fw={800}>{library.total_files || 0}</Text><Text size="xs" c="dimmed">文件</Text></div><div className="stat"><Text size="xl" fw={800}>{formatBytes(library.total_size || 0)}</Text><Text size="xs" c="dimmed">总容量</Text></div></SimpleGrid>
     <Text size="xs" c="dimmed" mb="sm">录制结束后自动校验，同一批次分段合并为完整文件，原分段保留；无需开启网盘上传。</Text>
-    <Accordion variant="contained" mt="md" mb="md"><Accordion.Item value="transcription"><Accordion.Control>本地录音转文字</Accordion.Control><Accordion.Panel><TranscriptionPanel files={files} notify={notify}/></Accordion.Panel></Accordion.Item></Accordion>
     {(state.recording_tasks?.tasks || []).filter((task:any) => task.status === 'failed').map((task:any) => <Group key={task.id} mb="sm" wrap="nowrap"><div className="grow"><Text size="sm" c="red">{task.payload?.candidate?.record_name || '录像'} · 整理失败</Text><Text size="xs" c="dimmed">{task.error}</Text></div><Button size="compact-xs" onClick={() => api('/api/recording-tasks/retry', {task_id:task.id}).then(async () => {await refresh(); notify('已重新加入整理队列');}).catch(e => notify(e.message, true))}>重试整理</Button></Group>)}
     <div className="list">{library.anchors?.length ? library.anchors.map((item: any) => <button className={`anchorItem ${selected === item.anchor ? 'active' : ''}`} aria-pressed={selected===item.anchor} onClick={() => setSelected(item.anchor)} key={item.anchor}><div className="grow"><Text fw={700}>{item.anchor}</Text><Text size="xs" c="dimmed">{formatBytes(item.total_size)} · {item.video_count} 视频 · {item.audio_count} 音频</Text></div><Badge variant="light">{item.total_files}</Badge></button>) : <Empty>{loading?'正在读取媒体…':loadError?'媒体库读取失败，请刷新重试':'还没有本地媒体'}</Empty>}</div>
   </Panel></div><div className="column">{anchor?.recording_sessions?.length>0&&<Panel title="直播场次" badge={<Text size="sm" c="dimmed">{anchor.recording_sessions.filter(sessionMatches).length} / {anchor.recording_sessions.length} 场</Text>}>

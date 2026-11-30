@@ -130,6 +130,7 @@ app.whenReady().then(async () => {
     await shot('light', 'interact', 1280, 900, false, 'white');
     for (const theme of ['mist','sand','midnight','forest','wine']) await shot(`theme-${theme}`, 'record', 1280, 900, false, theme);
     await shot('transcripts', 'transcripts');
+    if (!await win.webContents.executeJavaScript(`document.querySelector('h3')?.textContent==='录制总览' && !document.body.textContent.includes('转写记录') && !document.body.textContent.includes('本地录音转文字')`)) throw new Error('Removed transcription page did not fall back to dashboard');
     await shot('compact-mode', 'interact', 460, 760, false, 'dark', {compact:true});
     await shot('work-mode', 'interact', 1280, 900, false, 'dark', {work:true});
     await shot('compact', 'interact', 460, 760);

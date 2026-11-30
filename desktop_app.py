@@ -29,7 +29,6 @@ from desktop_gifts import GiftLedger
 from desktop_tasks import RecordingTaskQueue
 from desktop_update import UpdateManager
 from desktop_work_pull import WorkPullManager
-from desktop_transcription import TranscriptionManager
 
 
 BUNDLE_ROOT = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
@@ -146,21 +145,9 @@ class AppState:
         self._replay_candidates: dict[str, dict] = {}
         self._gift_monitors: dict[str, object] = {}
         self._gift_monitor_lock = threading.RLock()
-        self.transcriptions = TranscriptionManager(PROJECT_ROOT / 'transcriptions', self.output_path,
-            lambda: [str(s.get('path')) for s in self.recorder.status().get('room_states', {}).values()
-                     if s.get('path') and s.get('state') in {'recording', 'reconnecting'}])
-        # Transcription is manual-only. Uploading must not implicitly start it.
         self.uploads = BaiduPanUploadManager(PROJECT_ROOT, BUNDLE_ROOT)
         self.recording_tasks = RecordingTaskQueue(
             PROJECT_ROOT / 'config' / 'recording_tasks.json', self._process_recording_task)
-
-    def _transcribe_before_upload(self, item, cancelled):
-        from scripts.upload_to_baidu_netdisk import resolve_upload_files
-        paths = resolve_upload_files(item['save_file_path'], item.get('save_type', 'TS'),
-            bool(item.get('split_video_by_time')), bool(item.get('converts_to_mp4')), int(item.get('wait_timeout') or 900))
-        if not paths:
-            raise ValueError('上传前未找到可转写的视频，已停止上传')
-        self.transcriptions.archive_before_upload(paths, str(item.get('record_name') or ''), cancelled)
 
     def sync_recording_rooms(self) -> list[dict]:
         return self.rooms.sync_from_anchors(self.anchors.list())
@@ -766,12 +753,6 @@ def make_handler(state: AppState, token: str):
                 elif path == "/api/baidupan/logs":
                     cursor = int(parse_qs(urlparse(self.path).query).get("cursor", ["0"])[0])
                     self._json(state.uploads.logs_snapshot(cursor))
-                elif path == '/api/transcriptions/search':
-                    query = parse_qs(urlparse(self.path).query)
-                    self._json(state.transcriptions.search(**{key: query.get(key, [''])[0] for key in ('creator', 'date', 'query')}))
-                elif path == '/api/transcriptions':
-                    identity = parse_qs(urlparse(self.path).query).get('id', [''])[0]
-                    self._json(self.transcription_result(state, identity))
                 elif path == "/api/media-library":
                     library = state.media_library()
                     reconciliation = state.uploads.reconcile_files(state.recording_archive_groups())
@@ -800,15 +781,6 @@ def make_handler(state: AppState, token: str):
             path, parts = self._route()
             try:
                 body = self._body()
-                if path == '/api/transcriptions/model':
-                    self._json(state.transcriptions.install_model())
-                    return
-                if path == '/api/transcriptions/start':
-                    self._json({'job': state.transcriptions.start(str(body.get('path') or ''), str(body.get('language') or 'zh'))})
-                    return
-                if path == '/api/transcriptions/cancel':
-                    self._json({'job': state.transcriptions.cancel(str(body.get('id') or ''))})
-                    return
                 if path == '/api/recording-tasks/retry':
                     self._json({'task': state.recording_tasks.retry(str(body.get('task_id') or ''))})
                     return
@@ -1132,10 +1104,6 @@ def make_handler(state: AppState, token: str):
             except Exception as exc:
                 self._json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
 
-        @staticmethod
-        def transcription_result(state, identity):
-            return {'result': state.transcriptions.result(identity)} if identity else state.transcriptions.status()
-
         def do_DELETE(self) -> None:
             if not self._authorized():
                 self._json({"error": "未授权"}, HTTPStatus.FORBIDDEN)
@@ -1194,7 +1162,6 @@ def main() -> None:
         state.interaction.stop_listening()
         state.stop_all_gift_monitors()
         state.recording_tasks.stop()
-        state.transcriptions.stop()
         server.server_close()
 
 

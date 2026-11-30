@@ -70,12 +70,10 @@ class BaiduPanUploadManager:
         project_root: Path,
         bundle_root: Path,
         on_log: Callable[[str], None] | None = None,
-        before_upload: Callable | None = None,
     ):
         self.project_root = project_root
         self.bundle_root = bundle_root
         self.on_log = on_log
-        self.before_upload = before_upload
         self.config_path = project_root / "config" / "baidupan_upload.json"
         self.queue_path = project_root / "config" / "baidupan_queue.json"
         self.history_path = project_root / "config" / "baidupan_history.json"
@@ -805,23 +803,8 @@ class BaiduPanUploadManager:
                 "started_at": time.time(),
             }
         try:
-            if self.before_upload:
-                self._progresses[item['id']]['stage'] = '等待本地转写归档'
-                transcription_error = ''
-                try:
-                    self.before_upload(item, lambda: self._stop.is_set() or self._queue_status(item['id']) in {'paused', 'cancelled'})
-                except Exception as exc:
-                    transcription_error = str(exc)
-                    self._append_log(f"转写未完成，继续上传：{item.get('save_file_path')} · {exc}")
-                if self._stop.is_set() or self._queue_status(item['id']) in {'paused', 'cancelled'}:
-                    return
-                with self._lock:
-                    queue = self._load_queue()
-                    for queued in queue:
-                        if queued['id'] == item['id']:
-                            queued['transcription_archived'] = not bool(transcription_error)
-                            queued['transcription_error'] = transcription_error
-                    self._save_queue(queue)
+            if self._stop.is_set() or self._queue_status(item['id']) in {'paused', 'cancelled'}:
+                return
             process = subprocess.Popen(
                 cmd,
                 cwd=self.project_root,

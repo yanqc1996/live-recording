@@ -172,14 +172,12 @@ class BaiduPanUploadManagerTest(unittest.TestCase):
                 manager._recover_history_cleanup([{'latest_modified':modified,'files':[{'path':str(video)}]}])
             self.assertEqual(manager._load_cleanup(), {})
 
-    def test_transcription_failure_allows_upload_and_verified_cleanup(self):
+    def test_upload_and_verified_cleanup_without_preprocessing_hook(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             video = root / 'record.ts'
             video.write_bytes(b'video')
-            def fail(item, cancelled):
-                raise RuntimeError('转写失败')
-            manager = BaiduPanUploadManager(root, root, before_upload=fail)
+            manager = BaiduPanUploadManager(root, root)
             item = manager.enqueue_recording(str(video), record_name='主播')
             claimed = manager._claim_pending_items(1)[0]
             with patch('desktop_baidupan.subprocess.Popen') as process, patch('desktop_baidupan.subprocess.run') as remote:
@@ -191,22 +189,19 @@ class BaiduPanUploadManagerTest(unittest.TestCase):
                 self.assertEqual(process.call_count, 1)
             saved = manager._load_queue()[0]
             self.assertEqual(saved['status'], 'success')
-            self.assertIn('转写失败', saved['transcription_error'])
-            self.assertFalse(saved['transcription_archived'])
+            self.assertNotIn('transcription_error', saved)
+            self.assertNotIn('transcription_archived', saved)
             self.assertFalse(video.exists())
 
-    def test_upload_pause_during_transcription_still_prevents_upload(self):
+    def test_upload_paused_before_process_start_preserves_video(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             video = root / 'record.ts'
             video.write_bytes(b'video')
             manager = BaiduPanUploadManager(root, root)
-            def pause(item, cancelled):
-                manager.pause_item(item['id'])
-                raise InterruptedError('暂停')
-            manager.before_upload = pause
             manager.enqueue_recording(str(video))
             claimed = manager._claim_pending_items(1)[0]
+            manager.pause_item(claimed['id'])
             with patch('desktop_baidupan.subprocess.Popen') as process:
                 manager._run_item(claimed)
                 process.assert_not_called()
