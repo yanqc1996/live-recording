@@ -232,3 +232,32 @@
 .recordingFailures { margin: 12px 0 18px; padding: 12px; border: 1px solid var(--mantine-color-default-border); border-radius: 10px; }
 .recordingFailure { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 0; }
 .recordingFailure .grow { min-width: 0; flex-basis: 180px; overflow-wrap: anywhere; }
+.anchorSessionActions { display:flex; align-items:center; flex-wrap:wrap; gap:6px; margin-top:8px; font-size:11px; }
+.anchorSessionActions > span, .anchorSessionActions > button { display:inline-flex; align-items:center; gap:4px; padding:5px 7px; border:1px solid #3a475c; border-radius:6px; background:transparent; color:var(--muted,#acbbcf); font:inherit; white-space:nowrap; }
+.anchorSessionActions > button { cursor:pointer; color:var(--text,#eef3fb); }
+.anchorSessionActions > button:disabled { opacity:.45; cursor:default; }
+.anchorSessionActions > .sessionLive { color:#73e4b3; }
+.anchorSessionActions > .sessionRecording { color:#ff9199; }
+.anchorSessionActions > .sessionActive { color:#a9c6ff; background:#356df326; border-color:#5479b8; }
+.miniPanel .anchorSessionActions { flex-wrap:nowrap; gap:4px; font-size:10px; }
+.miniPanel .anchorSessionActions > span,.miniPanel .anchorSessionActions > button { padding:5px 4px; }
+.miniPanel .anchorSessionActions > span { color:#acbbcf; }
+.miniPanel .anchorSessionActions > button { color:#e0eaff; background:#263348; }
+.miniPanel .anchorSessionActions > .sessionLive { color:#73e4b3; }
+.miniPanel .anchorSessionActions > .sessionRecording { color:#ff9199; }
+.miniPanel .anchorSessionActions > .sessionActive { color:#a9c6ff; background:#356df326; }
+.miniPanel .miniAnchorSelect strong { max-width:100%; }
+/* The list owns scrolling; search, status and playback remain visible. */
+.miniShell.expanded .miniPanel { position:relative; overflow:hidden; }
+.miniShell.expanded .miniAnchorList { flex:1 1 0; min-height:65px; overflow-y:auto; }
+.miniShell.expanded .miniSelectedActions { flex:0 0 auto; position:relative; }
+.miniShell.expanded .miniChatFeed,.miniShell.expanded .miniMoreContent { position:absolute; z-index:5; bottom:calc(100% + 6px); left:0; right:0; max-height:160px; overflow-y:auto; padding:12px; border:1px solid #40506a; border-radius:10px; background:#182230; box-shadow:0 -4px 18px #0005; }
+.miniShell.expanded .miniChatFeed { bottom:calc(100% + 6px); }
+.miniShell.expanded .miniMoreContent > small { display:block; margin-top:8px; }
+.miniShell.expanded .miniMoreContent .miniGlobal { margin-top:8px; }
+.miniShell.expanded .miniSelectedActions > .miniSelectedName { font-size:10px; }
+.roomStatusList .anchorSessionActions .sessionLive { color:var(--mantine-color-green-text); }
+.roomStatusList .anchorSessionActions .sessionRecording { color:var(--mantine-color-red-text); }
+.roomStatusList .anchorSessionActions .sessionActive { color:var(--mantine-color-blue-text); }
+.miniShell.expanded .miniLiveSession > small { display:block; font-size:9px; margin-top:5px; }
+.miniShell.expanded .miniPanel > .miniMessage { max-height:30px; flex:0 0 auto; }

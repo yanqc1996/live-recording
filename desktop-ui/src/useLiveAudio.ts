@@ -63,7 +63,7 @@ export function useLiveAudio(anchors: Anchor[], selected: string, notify: (messa
   }), [startAudio,stopAudio]);
   useEffect(() => () => { generation.current++; player.current?.pause(); player.current?.removeAttribute('src'); }, []);
   const startFromUi = useCallback(async (id?: string) => { await startAudio(id); }, [startAudio]);
-  return { clearAudio, startAudio: startFromUi, stopAudio,
+  return { clearAudio, startAudio: startFromUi, stopAudio, liveAudioState:session,
     quickAudioUrl: session.status === 'playing' ? 'active' : '',
     quickAudioAnchorId: session.anchorId };
 }

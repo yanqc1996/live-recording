@@ -3,17 +3,18 @@ import { Activity, FileCheck2, FolderOpen, Plus, Radio, Square, Trash2, Triangle
 import { useState } from 'react';
 import { api } from '../api';
 import { Empty, PageGrid, Panel, StatusBadge, anchorLiveUrl, formatBytes } from '../components';
-import type { Anchor, AppState } from '../types';
+import type { Anchor, AppState, LiveAudioState } from '../types';
+import { AnchorSessionActions } from '../AnchorSessionActions';
 import { anchorStatus, monitoredAnchors } from '../anchorStatus';
 import { TodaySummary } from '../TodaySummary';
 
-export function DashboardPage({ state, refresh, notify, logs, detailed, setDetailed, clearLogs, openDataBoard }: { state: AppState; refresh: () => Promise<void>; notify: (m: string, error?: boolean) => void; logs: string[]; detailed: boolean; setDetailed: (value: boolean) => void; clearLogs: () => void; openDataBoard:()=>void }) {
+export function DashboardPage({ state, refresh, notify, logs, detailed, setDetailed, clearLogs, openDataBoard, audio, startAudio, stopAudio }: { state: AppState; refresh: () => Promise<void>; notify: (m: string, error?: boolean) => void; logs: string[]; detailed: boolean; setDetailed: (value: boolean) => void; clearLogs: () => void; openDataBoard:()=>void; audio:LiveAudioState;startAudio:(id?:string)=>Promise<void>;stopAudio:()=>Promise<void> }) {
   const [room, setRoom] = useState('');
   const [logsOpen, setLogsOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [replayCandidates,setReplayCandidates]=useState<any[]>([]); const [replayOpen,setReplayOpen]=useState(false); const [replayBusy,setReplayBusy]=useState('');
   const running = !!state.status?.running;
-  const act = async (fn: () => Promise<any>, message: string) => { setBusy(true); try { await fn(); await refresh(); notify(message); } catch (e) { notify((e as Error).message, true); } finally { setBusy(false); } };
+  const act = async (fn: () => Promise<any>, message?: string) => { setBusy(true); try { await fn(); await refresh(); if(message)notify(message); } catch (e) { notify((e as Error).message, true); } finally { setBusy(false); } };
   const addRoom = () => act(async () => { await api('/api/anchors', { name: '未命名主播', profile_url: room, live_url: room }); setRoom(''); }, '主播已加入数据集');
   const toggle = (item: Anchor, active: boolean) => act(() => api(`/api/anchors/${item.id}`, { enabled_recording: active }), active ? '已启用录制' : '已暂停录制');
   const remove = (item: Anchor) => { if (confirm(`确定从主播数据集中删除 ${item.name} 吗？`)) act(() => api(`/api/anchors/${item.id}`, undefined, 'DELETE'), '主播已删除'); };
@@ -40,6 +41,7 @@ export function DashboardPage({ state, refresh, notify, logs, detailed, setDetai
     return anchor.last_live_status || 'unknown';
   };
   const monitored = monitoredAnchors(state);
+  const listener=state.interaction.listening ? state.anchors.find(a=>a.id===state.interaction.listening_anchor_id)||state.anchors.find(a=>anchorLiveUrl(a).replace(/\/$/,'')===String(state.interaction.room_url||'').replace(/\/$/,'')) : undefined;
   const activeCount = monitored.filter(anchor => anchorStatus(anchor, state).live).length;
   const recordingCount = monitored.filter(anchor => displayState(anchor) === 'recording').length;
   const logEvent = (line: string) => {
@@ -61,8 +63,8 @@ export function DashboardPage({ state, refresh, notify, logs, detailed, setDetai
         <div className="list roomStatusList">{monitored.length ? monitored.map(item => { const runtime=roomStates[item.id]; const status=displayState(item); const presence=anchorStatus(item,state); return <div className={`roomCard roomStatus ${status}`} key={item.id}>
           <Group justify="space-between" wrap="nowrap" gap="sm">
             <Group gap="sm" wrap="nowrap" className="roomCardIdentity"><span className="roomStateDot"/><Text fw={650} truncate>{item.name}</Text></Group>
-            <Badge variant="light" color={presence.recording?'red':presence.live?'green':'gray'}>{presence.label}</Badge>
           </Group>
+          <AnchorSessionActions anchor={item} state={state} audio={audio} listenerId={listener?.id||''} pending={busy} onAudio={anchor=>void act(()=>audio.anchorId===anchor.id&&['playing','loading'].includes(audio.status)?stopAudio():startAudio(anchor.id))} onChat={anchor=>void act(()=>api(listener?.id===anchor.id?'/api/interaction/stop':'/api/interaction/start',listener?.id===anchor.id?{}:{anchor_id:anchor.id}),listener?.id===anchor.id?'弹幕监听已停止':'已请求连接弹幕')}/>
           <Text size="xs" c="dimmed" mt={6}>{presence.checkedLabel} · {item.enabled_recording===false?'未加入自动录制':!running?'录制服务未启动':status==='recording'?'正在保存录像':status==='live'?'等待开始录制':'已加入自动录制'}</Text>
           {['missed','reconnecting','finalizing'].includes(status) && <Text size="xs" c={status==='missed'?'red':'dimmed'} mt={6}>{status==='reconnecting'?runtime?.error||'直播流中断，正在自动重连':status==='finalizing'?'录制结束，正在整理录像':'已开播但尚未生成录像，正在重试'}</Text>}
           <details className="roomCardDetails"><summary>录制操作与文件详情</summary>

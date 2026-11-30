@@ -4,6 +4,9 @@ import { api } from './api';
 import type { AppState } from './types';
 import { anchorStatus, isWatchedAnchor, sortedAnchors } from './anchorStatus';
 import { MiniLiveSession } from './MiniLiveSession';
+import { useMiniAudio } from './useMiniAudio';
+import { AnchorSessionActions } from './AnchorSessionActions';
+import { anchorLiveUrl } from './components';
 
 const emptyState: AppState = { anchors: [], settings: {}, status: {}, baidupan: {}, update: {}, interaction: {}, work_pull: {}, recordings: [], recording_groups: [] };
 
@@ -20,6 +23,9 @@ export function MiniControls() {
   const [connectionError, setConnectionError] = useState('');
   const searchInput = useRef<HTMLInputElement>(null);
   const refreshing = useRef(false);
+  const {audio,setAudio}=useMiniAudio();
+  const [sessionPending,setSessionPending]=useState(false);
+  const sessionLock=useRef(false);
   const refresh = useCallback(async () => {
     if (refreshing.current) return;
     refreshing.current = true;
@@ -60,6 +66,14 @@ export function MiniControls() {
     finally { setBusy(false); }
   };
   const anchors = sortedAnchors(state, query).filter(a => !menuPanel || isWatchedAnchor(a));
+  const listener=state.interaction.listening ? state.anchors.find(a=>a.id===state.interaction.listening_anchor_id)||state.anchors.find(a=>anchorLiveUrl(a).replace(/\/$/,'')===String(state.interaction.room_url||'').replace(/\/$/,'')) : undefined;
+  const sessionAct=async(action:()=>Promise<unknown>,audioCommand=false)=>{
+    if(sessionLock.current)return;
+    sessionLock.current=true;setSessionPending(true);setError('');
+    try{await action();await refresh();}
+    catch(reason){const message=(reason as Error).message.replace(/^Error invoking remote method 'audio:control': Error: /,'');if(audioCommand)setAudio(value=>({...value,status:'error',error:message}));else setError(message);}
+    finally{sessionLock.current=false;setSessionPending(false);}
+  };
   const selectedAnchor = state.anchors.find(anchor=>anchor.id===selected && (!menuPanel || isWatchedAnchor(anchor)));
   const selectedInfo = selectedAnchor ? anchorStatus(selectedAnchor,state) : undefined;
   return <div className={`miniShell ${menuPanel ? 'menuPanel' : ''} ${expanded ? 'expanded' : ''}`} onKeyDown={event => { if (event.key === 'Escape') { if (menuPanel) void window.liveRecorderDesktop?.closeMiniControls(); else if (expanded) void expand(); } }}><div className={`miniBar ${recording ? 'recording' : running ? 'running' : ''}`} title={connectionError || error || status}>
@@ -74,15 +88,16 @@ export function MiniControls() {
       const info = anchorStatus(anchor, state);
       return <Fragment key={anchor.id}>{menuPanel && (index === 0 || !!anchors[index-1].favorite !== !!anchor.favorite) && <div className="miniSectionTitle">{anchor.favorite ? '★ 特别关注' : '其他监听'}</div>}<div className={`miniAnchor ${selected === anchor.id ? 'selected' : ''}`}>
         <button className="miniAnchorSelect" onClick={() => { setSelected(anchor.id); localStorage.setItem('liveRecorderSelectedAnchor', anchor.id); }} aria-pressed={selected === anchor.id}>
-          <strong>{selected === anchor.id && <span className="miniCheck">✓ </span>}{anchor.name}</strong><span className={info.live ? 'isLive' : ''}>{info.label}</span>
+          <strong>{selected === anchor.id && <span className="miniCheck">✓ </span>}{anchor.name}</strong>
         </button>
         <div className="miniAnchorMeta"><small title={anchor.last_check_error || ''}>{info.checkedLabel} · {anchor.enabled_recording === false ? '未加入自动录制' : '自动录制'}</small><button className={`miniStar ${anchor.favorite ? 'starred' : ''}`} aria-label={`${anchor.favorite ? '取消特别关注' : '特别关注'} ${anchor.name}`} aria-pressed={!!anchor.favorite} disabled={busy || !!connectionError} onClick={() => run(() => api(`/api/anchors/${anchor.id}`, { favorite: !anchor.favorite }), anchor.favorite ? '已取消特别关注' : '已特别关注，不改变录制设置')}><Star size={14} fill={anchor.favorite ? 'currentColor' : 'none'}/></button></div>
+        <AnchorSessionActions anchor={anchor} state={state} audio={audio} listenerId={listener?.id||''} pending={sessionPending} disconnected={!!connectionError} onAudio={item=>void sessionAct(async()=>{if(!window.liveRecorderDesktop)throw new Error('请在桌面应用中使用直播声音');await window.liveRecorderDesktop.controlLiveAudio(audio.anchorId===item.id&&['playing','loading'].includes(audio.status)?{action:'stop'}:{action:'start',anchorId:item.id});},true)} onChat={item=>void sessionAct(()=>api(listener?.id===item.id?'/api/interaction/stop':'/api/interaction/start',listener?.id===item.id?{}:{anchor_id:item.id}))}/>
 
       </div></Fragment>;
     })}{!anchors.length && <div className="miniEmpty">{!ready ? '正在读取主播状态…' : query ? '没有匹配的主播，试试其他名字' : menuPanel ? '暂无监听主播，请在主界面开启自动录制' : '还没有主播，请在主界面添加'}{query && <button onClick={() => setQuery('')}>清空搜索</button>}</div>}</div>
     <section className="miniSelectedActions" aria-label="所选主播操作"><div className="miniSelectedName" title={selectedAnchor?.name}>当前选择：{selectedAnchor?.name||'请先选择主播'}</div>
-    <MiniLiveSession state={state} selected={selectedAnchor} refresh={refresh} report={setError} disconnected={!!connectionError}/>
-    <details className="miniMore"><summary>更多主播与录制操作</summary>{selectedAnchor && selectedInfo && <div className="miniAnchorActions">
+    <MiniLiveSession state={state} audio={audio} pending={sessionPending} act={sessionAct}/>
+    <details className="miniMore" onToggle={event=>{if(event.currentTarget.open){const chat=event.currentTarget.parentElement?.querySelector('details.miniChat') as HTMLDetailsElement|null;if(chat)chat.open=false;}}}><summary>更多主播与录制操作</summary><div className="miniMoreContent">{selectedAnchor && selectedInfo && <div className="miniAnchorActions">
           <button disabled={busy || !selectedInfo.url} onClick={() => run(async () => { await window.liveRecorderDesktop?.openExternal(selectedInfo.url); }, '已打开直播间')}>打开直播间</button>
           <button disabled={busy || selectedInfo.recording} onClick={() => run(async () => {
             await api(`/api/anchors/${selectedAnchor.id}/use-recording`, {});
@@ -93,7 +108,7 @@ export function MiniControls() {
     <button className={`miniGlobal ${running ? 'stop' : ''}`} disabled={!ready || busy || !!connectionError} onClick={toggle}>
       {busy ? <LoaderCircle className="miniSpin" size={14}/> : running ? <Square size={14}/> : <Video size={14}/>}{running ? '停止全部录制并保存' : '启动自动录制服务'}
     </button>
-    <small>全局操作会影响所有已加入自动录制的主播。</small></details></section>
+    <small>全局操作会影响所有已加入自动录制的主播。</small></div></details></section>
     {(connectionError || error || message) && <div className={`miniMessage ${connectionError || error ? 'failed' : ''}`} role="status">{connectionError || error || message}</div>}
   </div>}</div>;
 }
