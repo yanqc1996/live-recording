@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { LOGIN_COOKIE_NAMES, parseCookieHeader } = require('./douyin-cookie.cjs');
 const { panelBounds, liveSummary } = require('./tray-panel.cjs');
+const { trayIcon } = require('./tray-icon.cjs');
 
 const DOUYIN_PARTITION = 'persist:douyin-auth';
 const DOUYIN_LOGIN_URL = 'https://www.douyin.com/';
@@ -470,13 +471,6 @@ function positionMiniPanel() {
   miniWindow?.setBounds(miniPanelBounds());
 }
 
-function trayIcon() {
-  const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 18 18"><rect x="2" y="3" width="14" height="12" rx="3" fill="black"/><path d="M7 6.2v5.6l4.7-2.8z" fill="white"/><circle cx="14.4" cy="4" r="2.1" fill="black" stroke="white" stroke-width="1"/></svg>';
-  const image = nativeImage.createFromDataURL(`data:image/svg+xml;base64,${Buffer.from(svg).toString('base64')}`);
-  image.setTemplateImage(true);
-  return image;
-}
-
 function rebuildTrayMenu() {
   if (!tray) return;
   const recording = Boolean(trayState?.status?.running);
@@ -532,7 +526,7 @@ async function refreshTray() {
 
 function createTray() {
   if (tray) return;
-  tray = new Tray(trayIcon());
+  tray = new Tray(trayIcon(nativeImage));
   if (process.platform === 'darwin') {
     tray.on('click', () => {
       // A tray click may blur the panel before Electron delivers this event.

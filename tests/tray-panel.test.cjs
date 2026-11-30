@@ -62,7 +62,7 @@ test('macOS panel opens expanded beneath tray, hides on blur, and reuses hidden 
     screen: { getDisplayMatching: () => ({ workArea: { x: 0, y: 25, width: 1000, height: 700 } }) },
     loadWindowState: () => { throw new Error('Tray panel must not load saved desktop position'); }
   });
-  vm.runInContext(source.slice(source.indexOf('function miniBounds('), source.indexOf('function trayIcon(')), context);
+  vm.runInContext(source.slice(source.indexOf('function miniBounds('), source.indexOf('function rebuildTrayMenu(')), context);
   await context.openMiniWindow();
   const win = context.miniWindow;
   assert.equal(win.options.height, 540);
