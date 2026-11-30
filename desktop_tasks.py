@@ -131,6 +131,23 @@ class RecordingTaskQueue:
             "failed": sum(item.get("status") == "failed" for item in tasks),
         }
 
+    def clear_failed(self, task_id: str | None = None) -> int:
+        """Forget failed queue metadata only; never touch payload media paths."""
+        with self._lock:
+            tasks = self._load()
+            if task_id is not None:
+                target = next((item for item in tasks if item.get('id') == task_id), None)
+                if target is None:
+                    raise ValueError('整理任务不存在，请刷新列表')
+                if target.get('status') != 'failed':
+                    raise ValueError('只能清除失败记录，不能清除等待中或运行中的任务')
+            retained = [item for item in tasks if not (
+                item.get('status') == 'failed' and (task_id is None or item.get('id') == task_id))]
+            count = len(tasks) - len(retained)
+            if count:
+                self._save(retained)
+            return count
+
     def stop(self) -> None:
         self._stop.set()
         self._wake.set()

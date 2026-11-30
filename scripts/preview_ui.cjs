@@ -8,6 +8,7 @@ const output = path.resolve(__dirname, '../output/ui-review');
 const now = Math.floor(Date.now() / 1000);
 const anchors = ['小婷winko', 'hillusion', '叫我小榕', '一个用于检查长昵称是否溢出的主播名字', '许枝'].map((name, i) => ({ id: String(i), name, live_url: `https://live.douyin.com/${i}`, profile_url: `https://www.douyin.com/user/${i}`, enabled_recording: i !== 2, last_live_status: i < 3 ? 'live' : i === 3 ? 'error' : 'offline', last_resolved_at: now - (i === 4 ? 86400 : 20) }));
 const state = { anchors, settings: {}, status: { running: true, room_states: { 0: { state: 'recording' } } }, storage: {}, baidupan: {}, update: {}, interaction: {}, work_pull: {}, recordings: [], recording_groups: [], gifts: {} };
+state.recording_tasks={failed:5,tasks:Array.from({length:5},(_,i)=>({id:`failed-${i}`,status:'failed',payload:{candidate:{record_name:'测试主播'}},error:'未找到该批次录像文件，保留整理任务等待重试'}))};
 const mediaFiles = [0,1,2].map(i=>({path:`/preview/recording_${i}.mp4`,name:i===1?'小婷winko_2026-11-26_完整录像_用很长的文件名称检查小窗口下是否正确省略.mp4':`小婷winko_2026-11-26_00${i}.mp4`,modified:now,size:3*1024**3,kind:'video',source:'recording',integrity:{status:i===1?'warning':'healthy',duration_seconds:3600,warning:i===1?'部分分段时间戳存在跳变，建议播放确认。':''},upload_status:i===2?'paused':'success'}));
 const library = {total_files:3,total_anchors:1,total_size:9*1024**3,anchors:[{anchor:'小婷winko',folder:'/preview',total_files:3,total_size:9*1024**3,video_count:3,audio_count:0,files:mediaFiles,recording_sessions:[]}]};
 state.baidupan={config:{enabled:true,auto_upload:true,delete_after_upload:true,keep_local_days:1,max_concurrent_uploads:3},auth:{status:'authorized'},queue:[{id:'preview',record_name:'小婷winko',status:'success',file_size:3*1024**3,remote_dir:'/apps/LiveRecorder/小婷winko'}]};
@@ -23,6 +24,9 @@ library.anchors[0].recording_sessions=[{id:'session-preview',anchor:anchors[0].n
 let failAction = false;
 const chatArchiveSession={id:'a'.repeat(32),anchor:'小婷winko',source:'recording',started_at:now-3600,state:'completed',count:2,bytes:2048,recording_file:'一段已经上传并删除的视频.mp4',note:'仅保存本机收到的文字弹幕'};
 const server = http.createServer((req, res) => {
+  if(req.url==='/api/recording-tasks/clear-failed'&&req.method==='POST'){
+    let body='';req.on('data',chunk=>body+=chunk);req.on('end',()=>{const value=JSON.parse(body);const before=state.recording_tasks.tasks.length;state.recording_tasks.tasks=state.recording_tasks.tasks.filter(task=>!(task.status==='failed'&&(value.all===true||task.id===value.task_id)));state.recording_tasks.failed=state.recording_tasks.tasks.filter(task=>task.status==='failed').length;res.setHeader('Content-Type','application/json');res.end(JSON.stringify({cleared:before-state.recording_tasks.tasks.length}));});return;
+  }
   if (req.url === '/seed') { res.setHeader('Content-Type', 'text/html'); res.end('<!doctype html><title>Offline UI preview</title>'); }
   else if (req.url.startsWith('/api/chat-archives')) {
     res.setHeader('Content-Type','application/json');
@@ -154,6 +158,13 @@ app.whenReady().then(async () => {
     await settle();
     if (!await win.webContents.executeJavaScript(`document.querySelector('.mediaCards')?.textContent.includes('没有匹配文件') && !document.querySelector('.mediaFileCard')`)) throw new Error('Media file search did not filter the list');
     await shot('library-narrow', 'library', 390, 760);
+    if(!await win.webContents.executeJavaScript(`document.querySelectorAll('.recordingFailure').length===3 && document.querySelector('.recordingFailures').textContent.includes('清除全部失败记录')`))throw new Error('Failed recording controls missing or not collapsed');
+    await win.webContents.executeJavaScript(`Array.from(document.querySelectorAll('.recordingFailure button')).find(button=>button.textContent==='清除记录').click()`);
+    await settle();
+    if(state.recording_tasks.failed!==4)throw new Error('Single failed record was not cleared');
+    await win.webContents.executeJavaScript(`window.confirm=()=>true;Array.from(document.querySelectorAll('.recordingFailures button')).find(button=>button.textContent==='清除全部失败记录').click()`);
+    await settle();
+    if(state.recording_tasks.failed!==0||await win.webContents.executeJavaScript(`!!document.querySelector('.recordingFailures')`))throw new Error('Bulk failed clear did not refresh');
     await win.webContents.executeJavaScript(`Array.from(document.querySelectorAll('button')).find(el=>el.textContent==='查看弹幕').click()`);
     await settle();
     if (!await win.webContents.executeJavaScript(`document.querySelector('.archiveChatMessages')?.textContent.includes('本地弹幕测试内容')`)) throw new Error('Local chat archive messages did not load');

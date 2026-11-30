@@ -857,6 +857,13 @@ def make_handler(state: AppState, token: str):
                 if path == '/api/recording-tasks/retry':
                     self._json({'task': state.recording_tasks.retry(str(body.get('task_id') or ''))})
                     return
+                if path == '/api/recording-tasks/clear-failed':
+                    task_id = str(body.get('task_id') or '').strip()
+                    if not task_id and body.get('all') is not True:
+                        raise ValueError('请选择失败记录，或明确清除全部失败记录')
+                    count = state.recording_tasks.clear_failed(task_id if task_id else None)
+                    self._json({'cleared': count})
+                    return
                 if path == "/api/rooms":
                     state.rooms.add(body.get("value", ""))
                     self._json({"rooms": state.rooms.list()}, HTTPStatus.CREATED)

@@ -229,3 +229,6 @@
 .boardSession button { flex-shrink: 0; }
 .boardFile { padding: 12px 0; border-bottom: 1px solid var(--mantine-color-default-border); }
 @media (max-width: 480px) { .boardSession { flex-wrap: wrap; } .dataBoard .panelHeader { flex-wrap: wrap; } }
+.recordingFailures { margin: 12px 0 18px; padding: 12px; border: 1px solid var(--mantine-color-default-border); border-radius: 10px; }
+.recordingFailure { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 0; }
+.recordingFailure .grow { min-width: 0; flex-basis: 180px; overflow-wrap: anywhere; }
