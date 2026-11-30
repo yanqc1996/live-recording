@@ -1377,6 +1377,9 @@ class DouyinInteractionManager:
         self._offset = 0
         self._room_url = ""
         self._room_identity: dict = {}
+        self._presence_generation = 0
+        self._live_activity_at = 0.0
+        self._live_activity_anchor = ""
         self._audio_process: subprocess.Popen[bytes] | None = None
         self._audio_source_url = ""
         self._audio_stream_id = ""
@@ -1447,6 +1450,35 @@ class DouyinInteractionManager:
             start = max(0, cursor - self._offset)
             return {"cursor": self._offset + len(self._events), "events": list(self._events)[start:]}
 
+    def confirm_live_presence(self, anchor: dict) -> dict | None:
+        """Positive, short-lived evidence only; socket/thread existence is not live proof."""
+        with self._lock:
+            recent = (bool(anchor.get('id')) and self._live_activity_anchor == anchor['id']
+                      and 0 <= time.time() - self._live_activity_at < 60)
+        if recent:
+            return {"is_live": True, "room_url": anchor.get('live_url', ''),
+                    "web_rid": anchor.get('web_rid', ''), "room_id": anchor.get('room_id', ''),
+                    "anchor_id": anchor.get('platform_user_id', ''), "sec_anchor_id": anchor.get('sec_user_id', ''),
+                    "presence_source": "recent_live_message"}
+        if not anchor.get('sec_user_id') or not anchor.get('room_id') or not anchor.get('live_url'):
+            return None
+        info = _refresh_saved_live_room_info(self._live_auth(), anchor['live_url'], anchor)
+        if (not info or not _is_live_status(info.status)
+                or info.sec_anchor_id != anchor['sec_user_id']):
+            return None
+        return {"is_live": True, "room_url": f"{DOUYIN_LIVE_ORIGIN}/{info.web_rid}",
+                "web_rid": info.web_rid, "room_id": info.room_id, "anchor_id": info.anchor_id,
+                "sec_anchor_id": info.sec_anchor_id, "presence_source": "current_room_reflow"}
+
+    def _append_live_event(self, event: dict, generation: int, anchor_id: str) -> None:
+        with self._lock:
+            if generation != self._presence_generation:
+                return
+            if event.get('type') in {'chat', 'gift'} and anchor_id:
+                self._live_activity_at = time.time()
+                self._live_activity_anchor = anchor_id
+        self._append(event)
+
     def start_listening(self, room_url: str, room_identity: dict | None = None) -> dict:
         room_url = room_url.strip()
         if not room_url:
@@ -1458,9 +1490,13 @@ class DouyinInteractionManager:
         with self._lock:
             self._room_url = room_url
             self._room_identity = dict(room_identity or {})
+            generation = self._presence_generation
+            anchor_id = str(self._room_identity.get('id') or '')
             self._listening_event_cursor = self._offset + len(self._events)
             self._session = DouyinLiveSession(
-                self._room_url, live_auth, self._append, room_identity=self._room_identity
+                self._room_url, live_auth,
+                lambda event: self._append_live_event(event, generation, anchor_id),
+                room_identity=self._room_identity
             )
             self._thread = threading.Thread(target=self._run_session, daemon=True)
             self._thread.start()
@@ -1506,6 +1542,9 @@ class DouyinInteractionManager:
         self._rank_thread = None
         with self._lock:
             session = self._session
+            self._presence_generation += 1
+            self._live_activity_at = 0.0
+            self._live_activity_anchor = ''
             self._session = None
             self._thread = None
         if session:

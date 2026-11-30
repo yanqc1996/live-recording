@@ -122,6 +122,9 @@ class LazyDouyinInteraction:
     def resolve_live_room(self, value: str) -> dict:
         return self._load().resolve_live_room(value)
 
+    def confirm_live_presence(self, anchor: dict) -> dict | None:
+        return self._load().confirm_live_presence(anchor)
+
     def search_users(self, keyword: str, limit: int = 12) -> dict:
         return self._load().search_users(keyword, limit)
 
@@ -259,6 +262,18 @@ class AppState:
             except Exception:
                 # Keep the last confirmed live identity when verification is
                 # unavailable; the normal refresh loop will try again later.
+                pass
+        # Profile live_status can lag or omit radio-room activity. Verify the
+        # saved creator's current room before accepting a negative profile result.
+        verify_presence = getattr(self.interaction, 'confirm_live_presence', None)
+        if not live_room.get('is_live') and callable(verify_presence):
+            try:
+                proof = verify_presence(anchor)
+                if proof and proof.get('is_live'):
+                    live_room = {**live_room, **proof}
+            except Exception:
+                # A secondary probe failure is not positive evidence; retain
+                # the primary result rather than marking every room live.
                 pass
         status, error = self._resolution_status(live_room)
         confirmed_live = bool(live_room.get("is_live"))
