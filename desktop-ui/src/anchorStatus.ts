@@ -5,6 +5,10 @@ export function isMonitoredAnchor(anchor: Anchor) {
   return anchor.enabled_recording !== false;
 }
 
+export function isWatchedAnchor(anchor: Anchor) {
+  return isMonitoredAnchor(anchor) || anchor.favorite === true;
+}
+
 export function monitoredAnchors(state: AppState) {
   return sortedAnchors(state).filter(isMonitoredAnchor);
 }
@@ -24,7 +28,8 @@ export function anchorStatus(anchor: Anchor, state: AppState) {
 
 export function sortedAnchors(state: AppState, query = '') {
   return state.anchors.filter(a => [a.name, ...(a.aliases?.names || [])].some(name => name.toLowerCase().includes(query.trim().toLowerCase())))
-    .sort((a, b) => Number(isMonitoredAnchor(b)) - Number(isMonitoredAnchor(a))
+    .sort((a, b) => Number(b.favorite === true) - Number(a.favorite === true)
+      || (a.favorite && b.favorite ? 0 : Number(isMonitoredAnchor(b)) - Number(isMonitoredAnchor(a)))
       || anchorStatus(a, state).rank - anchorStatus(b, state).rank
       || a.name.localeCompare(b.name, 'zh-CN'));
 }

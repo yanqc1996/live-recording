@@ -23,6 +23,16 @@ library.anchors[0].recording_sessions=[{id:'session-preview',anchor:anchors[0].n
 let failAction = false;
 const server = http.createServer((req, res) => {
   if (req.url === '/seed') { res.setHeader('Content-Type', 'text/html'); res.end('<!doctype html><title>Offline UI preview</title>'); }
+  else if (req.method === 'POST' && /^\/api\/anchors\/[^/]+$/.test(req.url)) {
+    let body = ''; req.on('data', chunk => { body += chunk; }); req.on('end', () => {
+      res.setHeader('Content-Type', 'application/json');
+      if (failAction) { res.statusCode = 400; res.end(JSON.stringify({error:'测试：星标保存失败'})); return; }
+      const anchor = state.anchors.find(a => a.id === req.url.split('/').at(-1));
+      const payload = JSON.parse(body || '{}');
+      if (anchor && typeof payload.favorite === 'boolean') anchor.favorite = payload.favorite;
+      res.end(JSON.stringify({anchor, anchors:state.anchors}));
+    });
+  }
   else if (req.url.startsWith('/api/')) { res.setHeader('Content-Type', 'application/json'); if (failAction && req.method === 'POST') { res.statusCode = 400; res.end(JSON.stringify({error:'测试：状态检查失败，请重试'})); } else res.end(JSON.stringify(req.url.startsWith('/api/state') ? state : req.url.startsWith('/api/media-library') ? {library,upload_reconciliation:{files:[],counts:{}}} : { lines: [], events: [], jobs:[], cursor: 0 })); }
   else { res.setHeader('Content-Type', 'text/html'); res.end(fs.readFileSync(path.resolve(__dirname, '../desktop/ui-dist/index.html'))); }
 });
@@ -93,7 +103,7 @@ app.whenReady().then(async () => {
     if (!await win.webContents.executeJavaScript(`document.querySelector('h3')?.textContent==='主播库' && !document.querySelector('.mantine-Drawer-content')`)) throw new Error('Anchor library is not the primary view');
     await win.webContents.executeJavaScript(`(()=>{const input=document.querySelector('.fieldGrid input');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,'未保存的昵称');input.dispatchEvent(new Event('input',{bubbles:true}));})()`);
     await settle();
-    await win.webContents.executeJavaScript(`window.confirm=()=>false;document.querySelectorAll('.anchorItem')[1].click();document.querySelector('.sidebar nav button').click()`);
+    await win.webContents.executeJavaScript(`window.confirm=()=>false;document.querySelectorAll('.anchorRowSelect')[1].click();document.querySelector('.sidebar nav button').click()`);
     await settle();
     if (!await win.webContents.executeJavaScript(`document.querySelector('.fieldGrid input')?.value==='未保存的昵称' && document.querySelector('.anchorItem.active')?.textContent.includes('小婷winko')`)) throw new Error('Unsaved anchor changes were lost');
     await shot('anchors', 'anchors');
@@ -158,7 +168,24 @@ app.whenReady().then(async () => {
     await settle();
     if (await win.webContents.executeJavaScript(`!!document.querySelector('.miniPanel')`)) throw new Error('Escape did not collapse floating controls');
     await shot('tray-panel', 'record', 336, 540, true, 'dark', {tray:true});
-    if (!await win.webContents.executeJavaScript(`document.querySelector('.miniPanel') && document.querySelectorAll('.miniAnchor').length===4 && document.querySelector('.miniLiveCount').textContent==='2 位开播' && !document.querySelector('.miniPrimary') && !Array.from(document.querySelectorAll('.miniAnchorSelect')).some(el=>el.textContent.includes('叫我小榕'))`)) throw new Error('Menu-bar panel did not expand or exclude unmonitored anchors');
+    if (!await win.webContents.executeJavaScript(`document.querySelector('.miniPanel') && document.querySelectorAll('.miniAnchor').length===4 && document.querySelector('.miniLiveCount').textContent==='播2?' && !document.querySelector('.miniPrimary') && !Array.from(document.querySelectorAll('.miniAnchorSelect')).some(el=>el.textContent.includes('叫我小榕'))`)) throw new Error('Menu-bar panel did not expand or exclude unmonitored anchors');
+    await shot('favorite-library', 'anchors');
+    await win.webContents.executeJavaScript(`Array.from(document.querySelectorAll('.anchorLibraryRow')).find(el=>el.textContent.includes('叫我小榕')).querySelector('[aria-label="特别关注 叫我小榕"]').click()`);
+    await settle();
+    if (!state.anchors[2].favorite || state.anchors[2].enabled_recording !== false) throw new Error('Star did not persist independently from recording');
+    if (!await win.webContents.executeJavaScript(`document.querySelector('.anchorLibraryRow').textContent.includes('叫我小榕') && document.querySelector('.anchorLibraryRow [aria-pressed="true"].starred')`)) throw new Error('Favorite was not pinned in anchor library');
+    state.anchors[4].favorite = true;
+    await shot('favorite-panel', 'record', 336, 540, true, 'dark', {tray:true});
+    if (!await win.webContents.executeJavaScript(`document.querySelectorAll('.miniAnchor').length===5 && document.querySelector('.miniAnchorSelect').textContent.includes('叫我小榕') && document.querySelector('.miniLiveCount').textContent==='★1? · 播3?' && document.querySelector('.miniSectionTitle').textContent.includes('特别关注')`)) throw new Error('Favorite grouping/count or non-recording favorite is missing');
+    failAction = true;
+    await win.webContents.executeJavaScript(`document.querySelector('.miniStar').click()`);
+    await settle();
+    if (!state.anchors[2].favorite || !await win.webContents.executeJavaScript(`document.querySelector('.miniMessage.failed')?.textContent.includes('星标保存失败')`)) throw new Error('Failed favorite save incorrectly changed favorite state');
+    failAction = false;
+    await win.webContents.executeJavaScript(`document.querySelector('.miniStar').click()`);
+    await settle();
+    if (state.anchors[2].favorite || !await win.webContents.executeJavaScript(`document.querySelectorAll('.miniAnchor').length===4 && !Array.from(document.querySelectorAll('.miniAnchorSelect')).some(el=>el.textContent.includes('叫我小榕'))`)) throw new Error('Unstarring a non-monitored anchor did not remove it');
+    state.anchors[4].favorite = false;
     await shot('quick', 'record');
     await win.webContents.executeJavaScript(`Array.from(document.querySelectorAll('button')).find(b=>b.textContent.includes('快捷操作')).click()`);
     await settle();

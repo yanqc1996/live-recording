@@ -1,5 +1,5 @@
-import { Accordion, Badge, Button, Drawer, Group, Select, Switch, Table, Text, TextInput, Textarea } from '@mantine/core';
-import { CheckCircle2, Database, FolderOpen, Link2, Radio, RefreshCw, Search, Sheet, UserPlus } from 'lucide-react';
+import { ActionIcon, Accordion, Badge, Button, Drawer, Group, Select, Switch, Table, Text, TextInput, Textarea } from '@mantine/core';
+import { CheckCircle2, Database, FolderOpen, Link2, Radio, RefreshCw, Search, Sheet, Star, UserPlus } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { canLeaveEditor, useUnsavedChanges } from '../useUnsavedChanges';
 import { api } from '../api';
@@ -55,12 +55,12 @@ export function AnchorsPage({ state, refresh, notify, navigate, activeAnchorId, 
   };
   if (collectionMode) return <CollectionEditor anchors={state.anchors} recording={!!state.status?.running} close={() => { if (canLeaveEditor()) setCollectionMode(false); }} refresh={refresh} notify={notify} />;
   return <PageGrid>
-    <div className="wideColumn anchorLibraryIntro"><div><Text fw={650}>选择主播，查看状态与资料</Text><Text size="xs" c="dimmed">监控主播优先显示，同组内录制中和开播的主播靠前</Text></div><Button leftSection={<UserPlus size={15}/>} onClick={()=>setAdding(true)}>添加主播</Button></div>
+    <div className="wideColumn anchorLibraryIntro"><div><Text fw={650}>选择主播，查看状态与资料</Text><Text size="xs" c="dimmed">特别关注置顶，同组内录制中和开播的主播靠前；星标不改变自动录制</Text></div><Button leftSection={<UserPlus size={15}/>} onClick={()=>setAdding(true)}>添加主播</Button></div>
     <div className="column">
 
       <Panel title="主播库" badge={<Text c="dimmed" size="sm">{filtered.length} / {state.anchors.length}</Text>} actions={<Group gap="xs"><Button size="xs" variant="default" leftSection={<Sheet size={14} />} onClick={() => { if (canLeaveEditor()) setCollectionMode(true); }}>批量编辑</Button><Button size="xs" variant="subtle" loading={busy} leftSection={<RefreshCw size={14} />} onClick={() => run(() => api('/api/anchors/check-live', {}), '开播状态已更新')}>刷新状态</Button></Group>}>
         <Group mb="sm" wrap="nowrap"><TextInput flex={1} value={query} onChange={e => setQuery(e.currentTarget.value)} placeholder="筛选已保存主播" /><Select w={130} value={status} onChange={setStatus} data={[['all','全部状态'],['live','直播中'],['recording','录制中'],['incomplete','资料不完整'],['offline','未开播'],['error','异常'],['unknown','未巡检']].map(([value,label])=>({value,label}))} /></Group>
-        <div className="list">{filtered.length ? filtered.map(anchor => <button className={`anchorItem ${activeAnchorId === anchor.id ? 'active' : ''}`} aria-pressed={activeAnchorId === anchor.id} key={anchor.id} onClick={() => setActiveAnchorId(anchor.id)}><div className="grow"><Text fw={700} truncate>{anchor.name}</Text><Text size="xs" c="dimmed">{anchorStatus(anchor,state).checkedLabel} · {anchor.enabled_recording===false?'未加入自动录制':'已加入自动录制'}</Text></div><StatusBadge value={resolvedStatus(anchor)} /></button>) : <Empty>{query || status !== 'all' ? '没有匹配的主播，请调整搜索或状态筛选' : '还没有主播，可以搜索昵称或粘贴分享链接添加'}</Empty>}</div>
+        <div className="list">{filtered.length ? filtered.map(anchor => <div className={`anchorItem anchorLibraryRow ${activeAnchorId === anchor.id ? 'active' : ''}`} key={anchor.id}><button className="anchorRowSelect" aria-pressed={activeAnchorId === anchor.id} onClick={() => setActiveAnchorId(anchor.id)}><div className="grow"><Text fw={700} truncate>{anchor.name}</Text><Text size="xs" c="dimmed">{anchorStatus(anchor,state).checkedLabel} · {anchor.enabled_recording===false?'未加入自动录制':'已加入自动录制'}</Text></div><StatusBadge value={resolvedStatus(anchor)} /></button><ActionIcon className={anchor.favorite ? 'starred' : ''} variant="subtle" color={anchor.favorite ? 'yellow' : 'gray'} disabled={busy} aria-label={`${anchor.favorite ? '取消特别关注' : '特别关注'} ${anchor.name}`} aria-pressed={!!anchor.favorite} title={anchor.favorite ? '取消特别关注' : '特别关注（不改变录制设置）'} onClick={() => run(() => api(`/api/anchors/${anchor.id}`, {favorite: !anchor.favorite}), anchor.favorite ? '已取消特别关注' : '已特别关注，不改变录制设置')}><Star size={18} fill={anchor.favorite ? 'currentColor' : 'none'}/></ActionIcon></div>) : <Empty>{query || status !== 'all' ? '没有匹配的主播，请调整搜索或状态筛选' : '还没有主播，可以搜索昵称或粘贴分享链接添加'}</Empty>}</div>
       </Panel>
     </div>
     <div className="column">

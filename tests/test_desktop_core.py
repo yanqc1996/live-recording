@@ -8,6 +8,26 @@ from desktop_anchors import AnchorStore
 
 
 class AnchorStoreTest(unittest.TestCase):
+    def test_favorite_persists_without_changing_recording_and_survives_merge(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'anchors.json'
+            store = AnchorStore(path)
+            primary = store.add('主记录', 'https://www.douyin.com/user/primary')
+            duplicate = store.add('星标记录', 'https://www.douyin.com/user/duplicate')
+            store.update(primary['id'], {'enabled_recording': False})
+            store.update(duplicate['id'], {'enabled_recording': False})
+            self.assertFalse(primary['favorite'])
+            saved = store.update(duplicate['id'], {'favorite': True})
+            self.assertTrue(saved['favorite'])
+            self.assertFalse(saved['enabled_recording'])
+            self.assertTrue(AnchorStore(path).get(duplicate['id'])['favorite'])
+            with self.assertRaises(ValueError):
+                store.update(duplicate['id'], {'favorite': 'false'})
+            merged = store.merge(primary['id'], [duplicate['id']])
+            self.assertTrue(merged['favorite'])
+            self.assertFalse(merged['enabled_recording'])
+            self.assertFalse(store.update(primary['id'], {'favorite': False})['favorite'])
+
     def test_unique_display_name_resolves_to_canonical_id(self):
         with tempfile.TemporaryDirectory() as directory:
             store = AnchorStore(Path(directory) / "anchors.json")

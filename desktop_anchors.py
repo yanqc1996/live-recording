@@ -134,6 +134,7 @@ class AnchorStore:
                 "default_quality": "原画",
                 "output_dir": "",
                 "enabled_recording": True,
+                "favorite": False,
                 "anonymous_recording": False,
                 "last_live_status": "unknown",
                 "last_resolved_at": None,
@@ -195,6 +196,7 @@ class AnchorStore:
                     "default_quality": "原画",
                     "output_dir": "",
                     "enabled_recording": bool(room.get("active", True)),
+                    "favorite": False,
                     "anonymous_recording": False,
                     "last_live_status": "unknown",
                     "last_resolved_at": None,
@@ -221,6 +223,7 @@ class AnchorStore:
             "default_quality",
             "output_dir",
             "enabled_recording",
+            "favorite",
             "anonymous_recording",
             "last_live_status",
             "last_resolved_at",
@@ -229,6 +232,8 @@ class AnchorStore:
         with self._lock:
             data = self._load()
             cleaned = {key: value for key, value in updates.items() if key in allowed}
+            if 'favorite' in cleaned and not isinstance(cleaned['favorite'], bool):
+                raise ValueError('特别关注必须是布尔值')
             if "name" in cleaned:
                 cleaned["name"] = str(cleaned["name"] or "").strip() or "未命名主播"
             if "profile_url" in cleaned:
@@ -283,6 +288,7 @@ class AnchorStore:
                         primary[field] = duplicate[field]
                 primary["enabled_recording"] = bool(primary.get("enabled_recording", True) or duplicate.get("enabled_recording", True))
                 primary["anonymous_recording"] = bool(primary.get("anonymous_recording", False) or duplicate.get("anonymous_recording", False))
+                primary["favorite"] = bool(primary.get("favorite", False) or duplicate.get("favorite", False))
                 primary["created_at"] = min(primary.get("created_at") or time.time(), duplicate.get("created_at") or time.time())
             primary["aliases"] = aliases
             primary["updated_at"] = int(time.time())

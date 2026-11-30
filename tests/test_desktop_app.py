@@ -3,9 +3,11 @@ import json
 import threading
 import urllib.request
 import urllib.error
+import tempfile
 from http.server import ThreadingHTTPServer
 
 from desktop_app import AppState, make_handler
+from desktop_anchors import AnchorStore
 from unittest.mock import Mock
 from unittest.mock import patch
 from contextlib import ExitStack
@@ -255,6 +257,33 @@ class AppStateRecordingUploadTest(unittest.TestCase):
 
 
 class AnchorStatusRouteTest(unittest.TestCase):
+    def test_star_api_persists_without_enabling_recording(self):
+        with tempfile.TemporaryDirectory() as directory:
+            state = Mock()
+            state.anchors = AnchorStore(Path(directory) / 'anchors.json')
+            anchor = state.anchors.add('特别关注', 'https://www.douyin.com/user/favorite')
+            state.anchors.update(anchor['id'], {'enabled_recording': False})
+            state.rooms.list.return_value = []
+            server = ThreadingHTTPServer(('127.0.0.1', 0), make_handler(state, 'test-token'))
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                request = urllib.request.Request(
+                    f'http://127.0.0.1:{server.server_port}/api/anchors/{anchor["id"]}',
+                    data=b'{"favorite":true}', method='POST',
+                    headers={'Content-Type':'application/json', 'X-LiveRecorder-Token':'test-token'},
+                )
+                with urllib.request.urlopen(request, timeout=5) as response:
+                    saved = json.load(response)['anchor']
+                self.assertTrue(saved['favorite'])
+                self.assertFalse(saved['enabled_recording'])
+                self.assertTrue(AnchorStore(state.anchors.path).get(anchor['id'])['favorite'])
+                state.recorder.start.assert_not_called()
+            finally:
+                server.shutdown()
+                server.server_close()
+                thread.join(timeout=2)
+
     def test_removed_transcription_endpoints_return_not_found(self):
         server = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(object(), "test-token"))
         thread = threading.Thread(target=server.serve_forever, daemon=True)

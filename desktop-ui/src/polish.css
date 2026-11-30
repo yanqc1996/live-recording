@@ -198,3 +198,9 @@
 .miniShell.menuPanel .miniDrag { -webkit-app-region: no-drag; }
 .miniShell.menuPanel .miniDot { animation: none; box-shadow: none; }
 .miniLiveCount { color: #aebfd6; font-size: 11px; white-space: nowrap; }
+.anchorLibraryRow { gap: 8px; }
+.anchorRowSelect { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; border: 0; padding: 0; background: transparent; color: inherit; text-align: left; cursor: pointer; font: inherit; }
+.miniAnchorMeta { display: flex; justify-content: space-between; align-items: center; gap: 5px; }
+.miniPanel .miniStar { display: inline-flex; flex-shrink: 0; padding: 4px; background: transparent; color: #9cacc2; }
+.miniPanel .miniStar.starred { color: #f1ce77; }
+.miniSectionTitle { padding: 3px 2px 8px; color: #d4be8c; font-size: 11px; }

@@ -852,7 +852,7 @@ def make_handler(state: AppState, token: str):
                     # route, otherwise "check-live" is treated as an anchor id.
                     self._json(state.check_anchors_live_status())
                 elif len(parts) == 3 and parts[:2] == ["api", "anchors"]:
-                    editable = ("name", "profile_url", "platform_user_id", "sec_user_id", "live_url", "web_rid", "room_id", "default_quality", "output_dir", "enabled_recording", "anonymous_recording")
+                    editable = ("name", "profile_url", "platform_user_id", "sec_user_id", "live_url", "web_rid", "room_id", "default_quality", "output_dir", "enabled_recording", "anonymous_recording", "favorite")
                     anchor = state.anchors.update(parts[2], {key: body[key] for key in editable if key in body})
                     state.sync_recording_rooms()
                     self._json({"anchor": anchor, "anchors": state.anchors.list(), "rooms": state.rooms.list()})

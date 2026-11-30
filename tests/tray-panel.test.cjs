@@ -17,24 +17,37 @@ test('panel stays within the display at either edge, including secondary display
 
 test('service running is not evidence that an anchor is live', () => {
   const state = { status: { running: true }, anchors: [{ id: 'a', last_resolved_at: 99, last_live_status: 'offline' }] };
-  assert.equal(liveSummary(state, 100).title, '');
+  assert.equal(liveSummary(state, 100).title, ' 播0');
   state.anchors[0].last_live_status = 'live';
-  assert.equal(liveSummary(state, 100).title, ' 1');
+  assert.equal(liveSummary(state, 100).title, ' 播1');
   state.anchors[0].enabled_recording = false;
-  assert.equal(liveSummary(state, 100).title, '');
+  assert.equal(liveSummary(state, 100).title, ' 播0');
 });
 
 test('stale/error/disconnected status is unknown, active recording remains live', () => {
-  assert.equal(liveSummary(null).title, ' ?');
+  assert.equal(liveSummary(null).title, ' 断连');
   const state = { status: { running: true, room_states: {} }, anchors: [{ id: 'a', last_resolved_at: 1, last_live_status: 'live' }] };
-  assert.equal(liveSummary(state, 200).title, ' ?');
+  assert.equal(liveSummary(state, 200).title, ' 播0?');
   state.anchors[0].last_resolved_at = 200;
   state.anchors[0].last_live_status = 'error';
-  assert.equal(liveSummary(state, 200).title, ' ?');
+  assert.equal(liveSummary(state, 200).title, ' 播0?');
   state.status.room_states.a = { state: 'recording' };
-  assert.equal(liveSummary(state, 200).title, ' 1');
+  assert.equal(liveSummary(state, 200).title, ' 播1');
   state.status.running = false;
-  assert.equal(liveSummary(state, 200).title, ' ?');
+  assert.equal(liveSummary(state, 200).title, ' 播0? · 录停');
+});
+
+test('favorite totals include non-recording favorites exactly once and retain uncertainty', () => {
+  const state = { status: { running: true }, anchors: [
+    { id:'a', favorite:true, enabled_recording:false, last_resolved_at:99, last_live_status:'live' },
+    { id:'b', favorite:true, enabled_recording:true, last_resolved_at:99, last_live_status:'offline' },
+    { id:'c', enabled_recording:true, last_resolved_at:99, last_live_status:'live' },
+    { id:'d', enabled_recording:false, last_resolved_at:99, last_live_status:'live' }
+  ] };
+  assert.equal(liveSummary(state,100).title, ' ★1 · 播2');
+  assert.equal(liveSummary(state,300).title, ' ★0? · 播0?');
+  state.anchors[0].favorite=false;
+  assert.equal(liveSummary(state,100).title, ' ★0 · 播1');
 });
 
 test('macOS panel opens expanded beneath tray, hides on blur, and reuses hidden window', async () => {

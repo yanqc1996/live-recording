@@ -8,14 +8,16 @@ function panelBounds(icon, area) {
 }
 
 function liveSummary(state, now = Date.now() / 1000) {
-  if (!state) return { title: ' ?', tooltip: 'Live Studio · 服务连接中断' };
-  const anchors = (state.anchors || []).filter(a => a.enabled_recording !== false);
+  if (!state) return { title: ' 断连', tooltip: 'Live Studio · 服务连接中断' };
+  const anchors = (state.anchors || []).filter(a => a.enabled_recording !== false || a.favorite === true);
   const rooms = state.status?.room_states || {};
-  const live = anchors.filter(a => (state.status?.running && rooms[a.id]?.state === 'recording') ||
-    (a.last_resolved_at > 0 && now - a.last_resolved_at < 180 && a.last_live_status === 'live')).length;
-  const unknown = anchors.some(a => !a.last_resolved_at || now - a.last_resolved_at >= 180 || !['live', 'offline'].includes(a.last_live_status));
-  return { title: live ? ` ${live}` : unknown ? ' ?' : '',
-    tooltip: `Live Studio · ${live ? `${live} 位监听主播开播` : unknown ? '部分主播状态待确认' : '暂无监听主播开播'} · 点击查看` };
+  const recording = a => state.status?.running && rooms[a.id]?.state === 'recording';
+  const live = a => recording(a) || (a.last_resolved_at > 0 && now - a.last_resolved_at < 180 && a.last_live_status === 'live');
+  const unknown = a => !recording(a) && (!a.last_resolved_at || now - a.last_resolved_at >= 180 || !['live', 'offline'].includes(a.last_live_status));
+  const favorites = anchors.filter(a => a.favorite === true);
+  const count = list => `${list.filter(live).length}${list.some(unknown) ? '?' : ''}`;
+  return { title: ` ${favorites.length ? `★${count(favorites)} · ` : ''}播${count(anchors)}${state.status?.running ? '' : ' · 录停'}`,
+    tooltip: `Live Studio · 特别关注 ${favorites.filter(live).length}/${favorites.length} 位开播 · 监听或星标 ${anchors.filter(live).length}/${anchors.length} 位开播${anchors.some(unknown) ? ' · ? 表示部分状态待确认' : ''}${state.status?.running ? '' : ' · 自动录制服务已停止'} · 点击查看` };
 }
 
 module.exports = { panelBounds, liveSummary };
