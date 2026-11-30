@@ -89,6 +89,7 @@ function saveBackgroundSettings(supplied) {
 }
 
 function shouldLaunchHidden() {
+  if (process.argv.includes('--background') || process.argv.includes('--quiet-update')) return true;
   if (!loadBackgroundSettings().launch_hidden) return false;
   const login = process.platform === 'darwin' ? app.getLoginItemSettings() : {};
   return process.argv.includes('--background') || Boolean(login.wasOpenedAtLogin || login.wasOpenedAsHidden);
@@ -1054,7 +1055,8 @@ async function createMainWindow() {
 const lock = app.requestSingleInstanceLock();
 if (!lock) app.quit();
 else {
-  app.on('second-instance', () => {
+  app.on('second-instance', (_event, argv) => {
+    if (argv.includes('--background') || argv.includes('--quiet-update')) return;
     showMainWindow();
   });
   app.whenReady().then(async () => {
@@ -1076,7 +1078,7 @@ else {
       });
     } catch (error) {
       console.error(error);
-      dialog.showErrorBox('Live Studio failed to start', error.message);
+      if (!process.argv.includes('--quiet-update')) dialog.showErrorBox('Live Studio failed to start', error.message);
       app.quit();
     }
     powerMonitor.on('resume', () => {

@@ -1,5 +1,6 @@
 // Run with Electron, not Node: tests the real platform image decoder.
 const { app, nativeImage } = require('electron');
+if (process.platform === 'darwin') app.setActivationPolicy('prohibited');
 const assert = require('node:assert/strict');
 const { trayIcon } = require('../electron/tray-icon.cjs');
 app.whenReady().then(() => {

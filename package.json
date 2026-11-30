@@ -11,7 +11,8 @@
     "desktop:build-info": "node scripts/write_build_info.cjs",
     "desktop:runtime": "node scripts/build_audio_monitor.cjs && npm run ui:build && npm run desktop:build-info && python3 scripts/build_desktop_runtime.py",
     "desktop:pack": "npm run desktop:runtime && electron-builder --dir",
-    "desktop:dist": "npm run desktop:runtime && electron-builder"
+    "desktop:dist": "npm run desktop:runtime && electron-builder",
+    "desktop:update-local": "node scripts/update_local.cjs"
   },
   "devDependencies": {
     "@types/react": "^19.2.14",

@@ -1,5 +1,6 @@
 // Offline visual review. Uses fixture data; never connects to the running recorder.
 const { app, BrowserWindow } = require('electron');
+if (process.platform === 'darwin') app.setActivationPolicy('prohibited');
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -31,6 +32,7 @@ app.whenReady().then(async () => {
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const url = `http://127.0.0.1:${server.address().port}`;
   const win = new BrowserWindow({ width: 1280, height: 900, show: false, webPreferences: { contextIsolation: true, nodeIntegration: false } });
+  win.on('show', () => errors.push('UI tests must never show a foreground window'));
   // Fixture resets navigate without a real mouse gesture. Chromium suppresses the
   // native beforeunload prompt in that case; explicit in-app guards are tested below.
   win.webContents.on('console-message', event => { if ((event.level === 'error' || event.level === 3) && !event.message.includes('Failed to load resource') && !event.message.startsWith("Blocked attempt to show a 'beforeunload' confirmation panel")) errors.push(event.message); });
