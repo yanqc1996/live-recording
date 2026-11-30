@@ -706,6 +706,13 @@ def _warm_live_room_cookies(auth: DouyinAuthState, web_rid: str) -> None:
         auth.update_cookies(session.cookies.get_dict())
         auth.update_cookies(response.cookies.get_dict())
 
+        # Some room pages (notably radio layouts) do not issue ttwid. The
+        # public live homepage does; keep its redirect cookie jar as well.
+        if not auth.cookie.get("ttwid"):
+            response = session.get(f"{DOUYIN_LIVE_ORIGIN}/", headers=headers, timeout=15, verify=False, allow_redirects=True)
+            auth.update_cookies(session.cookies.get_dict())
+            auth.update_cookies(response.cookies.get_dict())
+
 
 def _saved_live_room_info(
     auth: DouyinAuthState, room_url: str, identity: dict | None
@@ -1344,11 +1351,18 @@ class DouyinLiveSession:
                 self.on_event({"type": "follow", "user": _user_to_dict(msg.user), "content": "关注了主播"})
 
     def _on_error(self, _ws, error) -> None:
-        self.on_event({"type": "error", "message": str(error)})
+        raw = str(error).lower()
+        if "named cookie not present" in raw:
+            message = "弹幕连接失败：平台未接受当前会话 Cookie，请稍后重试；不会自动切换使用登录账号。"
+        elif "handshake" in raw:
+            message = "弹幕连接失败：平台拒绝连接握手，请稍后重试或检查直播访问设置。"
+        else:
+            message = "弹幕连接发生网络错误，请检查网络后重试。"
+        self.on_event({"type": "error", "message": message})
 
     def _on_close(self, _ws, code, message) -> None:
         if not self._closed.is_set():
-            self.on_event({"type": "system", "message": f"弹幕监听已断开：{code or ''} {message or ''}".strip()})
+            self.on_event({"type": "system", "message": "弹幕监听已断开，请重新连接"})
 
 
 class DouyinInteractionManager:
@@ -1571,7 +1585,7 @@ class DouyinInteractionManager:
         self._append({"type": "self", "content": content, "result": result})
         return {"ok": True, "confirmed": "api-accepted", "result": result}
 
-    def audio_source(self, room_url: str, quality: str = "原画") -> dict:
+    def audio_source(self, room_url: str, quality: str = "原画", room_identity: dict | None = None) -> dict:
         from src import spider, stream
 
         room_url = room_url.strip()
@@ -1596,6 +1610,10 @@ class DouyinInteractionManager:
         info: dict = {}
         last_error: Exception | None = None
         for attempt in range(2):
+            try:
+                _warm_live_room_cookies(live_auth, _room_web_rid(room_url))
+            except requests.RequestException:
+                pass  # The source API can still work with an existing session.
             if attempt:
                 try:
                     room_info = fetch_live_room_info(live_auth, room_url)
@@ -1604,7 +1622,12 @@ class DouyinInteractionManager:
                     pass
             try:
                 data = asyncio.run(
-                    spider.get_douyin_web_stream_data(room_url, cookies=live_auth.cookie_str)
+                    spider.get_douyin_web_stream_data(
+                        room_url + ("?" + urllib.parse.urlencode({
+                            "lr_room_id": str(room_identity.get("room_id") or ""),
+                            "lr_sec_user_id": str(room_identity.get("sec_user_id") or ""),
+                        }) if room_identity else ""), cookies=live_auth.cookie_str
+                    )
                 )
                 info = asyncio.run(stream.get_douyin_stream_url(data, quality, "")) or {}
             except Exception as exc:
@@ -1618,8 +1641,8 @@ class DouyinInteractionManager:
             if confirmed_live:
                 raise RuntimeError("直播间已确认开播，但音频源接口暂时受限；已自动重试，请稍后再试") from last_error
             if last_error:
-                raise RuntimeError(f"无法获取直播音频：{last_error}；已自动刷新匿名会话并重试") from last_error
-            raise RuntimeError("直播间未开播或暂时无法取得音频源；已自动刷新匿名会话并重试")
+                raise RuntimeError("音频源获取失败：平台接口暂不可用，已刷新会话并重试；这不代表主播未开播") from last_error
+            raise RuntimeError("暂未取得可播放音频源，已刷新会话并重试；这不代表主播未开播")
 
         # The FLV pull URL is more reliable for FFmpeg than Douyin's HLS
         # playlist, whose media segments may reject a request after the

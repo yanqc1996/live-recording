@@ -42,10 +42,16 @@ export function MiniLiveSession({state, selected, refresh, report, disconnected}
     void poll(); const timer = window.setInterval(poll, 1500);
     return () => { alive = false; window.clearInterval(timer); };
   }, [chatOpen,listeningId,baseCursor]);
-  const act = async (action:()=>Promise<unknown>) => {
+  const act = async (action:()=>Promise<unknown>, audioCommand=false) => {
     setPending(true); report('');
     try { await action(); await refresh(); }
-    catch (error) { report((error as Error).message); }
+    catch (error) {
+      // Main owner publishes the precise playback error; don't also show the
+      // Electron IPC wrapper as a second, misleading failure.
+      const message=(error as Error).message.replace(/^Error invoking remote method 'audio:control': Error: /,'');
+      if(audioCommand)setAudio(value=>({...value,status:'error',error:message}));
+      else report(message);
+    }
     finally { setPending(false); }
   };
   const live = selected ? anchorStatus(selected,state).live : false;
@@ -57,7 +63,7 @@ export function MiniLiveSession({state, selected, refresh, report, disconnected}
       <button disabled={disconnected || (!sameAudio && (pending || !live || !window.liveRecorderDesktop))} onClick={() => act(async () => {
         if (!window.liveRecorderDesktop) throw new Error('请在桌面应用中使用直播声音');
         await window.liveRecorderDesktop.controlLiveAudio(sameAudio ? {action:'stop'} : {action:'start',anchorId:selected?.id});
-      })}><Headphones size={13}/>{sameAudio ? '停止声音' : audioActive ? '切换声音' : '听声音'}</button>
+      }, true)}><Headphones size={13}/>{sameAudio ? '停止声音' : audioActive ? '切换声音' : '听声音'}</button>
       <button disabled={disconnected || pending || (!sameListener && !live)} onClick={() => act(async () => {
         await api(sameListener ? '/api/interaction/stop' : '/api/interaction/start', sameListener ? {} : {anchor_id:selected?.id});
         if (!sameListener) setChatOpen(true);

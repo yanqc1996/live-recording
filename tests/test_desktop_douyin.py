@@ -41,6 +41,12 @@ class FakeResponse:
 
 
 class DouyinProfileResolverTest(unittest.TestCase):
+    def setUp(self):
+        # Unit tests never warm real public network sessions.
+        warmer = patch('desktop_douyin._warm_live_room_cookies')
+        warmer.start()
+        self.addCleanup(warmer.stop)
+
     def test_new_gift_message_variants_are_not_silently_ignored(self):
         events = []
         session = DouyinLiveSession("https://live.douyin.com/1", DouyinAuthState.from_cookie(""), events.append)
@@ -277,6 +283,23 @@ class DouyinAnonymousAccessTest(unittest.TestCase):
         self.assertEqual("flv", audio["source_format"])
         self.assertEqual(2, stream_data.await_count)
         self.assertIn("ttwid=public-token", stream_data.call_args.kwargs["cookies"])
+
+    @patch("src.stream.get_douyin_stream_url", new_callable=AsyncMock)
+    @patch("src.spider.get_douyin_web_stream_data", new_callable=AsyncMock)
+    @patch("desktop_douyin.fetch_live_room_info", side_effect=RuntimeError("page unavailable"))
+    def test_audio_keeps_saved_identity_for_radio_fallback(self, fetch_room, stream_data, stream_url):
+        stream_data.return_value = {"status": 2}
+        stream_url.return_value = {"is_live": True, "flv_url": "https://example.test/live.flv"}
+        DouyinInteractionManager().audio_source("https://live.douyin.com/123", room_identity={"room_id": "456", "sec_user_id": "saved-sec"})
+        self.assertIn("lr_room_id=456", stream_data.call_args.args[0])
+        self.assertIn("lr_sec_user_id=saved-sec", stream_data.call_args.args[0])
+
+    def test_handshake_errors_do_not_dump_headers_to_viewers(self):
+        events = []
+        session = DouyinLiveSession("https://live.douyin.com/1", DouyinAuthState.from_cookie(""), events.append)
+        session._on_error(None, RuntimeError("Handshake status 200 OK named cookie not present sensitive-header"))
+        self.assertIn("Cookie", events[-1]["message"])
+        self.assertNotIn("sensitive-header", events[-1]["message"])
 
     def test_sending_chat_still_requires_login(self):
         manager = DouyinInteractionManager()

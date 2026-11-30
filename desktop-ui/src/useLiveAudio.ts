@@ -9,6 +9,7 @@ export function useLiveAudio(anchors: Anchor[], selected: string, notify: (messa
   const player = useRef<HTMLAudioElement | null>(null);
   const generation = useRef(0);
   const starting = useRef(false);
+  const lastError = useRef('');
   const inputs = useRef({anchors,selected,notify}); inputs.current = {anchors,selected,notify};
   const clearAudio = useCallback(() => {
     generation.current++;
@@ -22,6 +23,7 @@ export function useLiveAudio(anchors: Anchor[], selected: string, notify: (messa
     const anchor = anchors.find(a => a.id === (id || selected)) || (!id ? anchors.find(a => anchorLiveUrl(a)) : undefined);
     if (!anchor) { notify('请先选择有直播间地址的主播', true); return false; }
     starting.current = true;
+    lastError.current = '';
     clearAudio();
     const request = generation.current;
     setSession({status:'loading',anchorId:anchor.id});
@@ -48,6 +50,7 @@ export function useLiveAudio(anchors: Anchor[], selected: string, notify: (messa
     } catch (reason) {
       if (request !== generation.current) return false;
       const error = (reason as Error).message;
+      lastError.current = error;
       clearAudio(); setSession({status:'error',anchorId:anchor.id,error}); notify(error, true);
       void api('/api/interaction/audio-stop', {}).catch(() => {});
       return false;
@@ -56,7 +59,7 @@ export function useLiveAudio(anchors: Anchor[], selected: string, notify: (messa
   useEffect(() => { void window.liveRecorderDesktop?.publishLiveAudioState(session).catch(() => {}); }, [session]);
   useEffect(() => window.liveRecorderDesktop?.onLiveAudioCommand(async command => {
     if (command.action === 'stop') await stopAudio();
-    else if (!await startAudio(command.anchorId)) throw new Error('音频未开始播放，请检查状态后重试');
+    else if (!await startAudio(command.anchorId)) throw new Error(lastError.current || '音频请求已取消或正在连接，请稍后重试');
   }), [startAudio,stopAudio]);
   useEffect(() => () => { generation.current++; player.current?.pause(); player.current?.removeAttribute('src'); }, []);
   const startFromUi = useCallback(async (id?: string) => { await startAudio(id); }, [startAudio]);

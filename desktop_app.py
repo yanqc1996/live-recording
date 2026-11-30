@@ -102,8 +102,8 @@ class LazyDouyinInteraction:
     def send_chat(self, content: str) -> dict:
         return self._load().send_chat(content)
 
-    def audio_source(self, room_url: str, quality: str = "原画") -> dict:
-        return self._load().audio_source(room_url, quality)
+    def audio_source(self, room_url: str, quality: str = "原画", room_identity: dict | None = None) -> dict:
+        return self._load().audio_source(room_url, quality, room_identity=room_identity)
 
     def start_audio_stream(self, stream_id: str):
         return self._load().start_audio_stream(stream_id)
@@ -1130,6 +1130,7 @@ def make_handler(state: AppState, token: str):
                         "audio": state.interaction.audio_source(
                             room_url,
                             str(body.get("quality") or (anchor or {}).get("default_quality") or "原画"),
+                            room_identity=anchor,
                         )
                     })
                 elif path == "/api/interaction/audio-stop":

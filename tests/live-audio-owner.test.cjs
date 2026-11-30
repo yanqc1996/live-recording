@@ -65,7 +65,7 @@ test('stopping or output-route protection cancels an unresolved source without l
 
 test('play failure reports error without retrying automatically or claiming playback', async () => {
   const app = mount(async()=>({audio:{stream_id:'bad'}}),true);
-  await assert.rejects(app.command()({action:'start',anchorId:'a'}),/未开始播放/);
+  await assert.rejects(app.command()({action:'start',anchorId:'a'}),/playback rejected/);
   assert.equal(app.sessions.at(-1).status,'error');
   assert.equal(app.players.filter(p=>!p.paused).length,0);
   assert.equal(app.players.length,1);
