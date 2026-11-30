@@ -1253,7 +1253,8 @@ class DouyinLiveSession:
         if method == "WebcastChatMessage":
             msg = Live_pb2.ChatMessage()
             msg.ParseFromString(item.payload)
-            self.on_event({"type": "chat", "user": _user_to_dict(msg.user), "content": msg.content})
+            self.on_event({"type": "chat", "user": _user_to_dict(msg.user), "content": msg.content,
+                           "message_id": str(getattr(item, 'msgId', '') or '')})
         elif method == "WebcastMemberMessage":
             msg = Live_pb2.MemberMessage()
             msg.ParseFromString(item.payload)

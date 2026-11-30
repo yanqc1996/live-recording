@@ -1,0 +1,158 @@
+import json
+import tempfile
+import unittest
+import threading
+import urllib.request
+import urllib.error
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+from unittest.mock import Mock, patch
+
+from desktop_chat_archive import ChatArchive
+from desktop_app import AppState, make_handler
+
+
+class ChatArchiveTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.root = Path(self.temporary.name) / 'chat_archives'
+        self.archive = ChatArchive(self.root)
+        self.anchor = {'id':'anchor-a', 'name':'主播甲'}
+
+    def event(self, content='你好', identity='m1'):
+        return {'type':'chat','message_id':identity,'content':content,
+                'user':{'nickname':'观众一','id':'private-id','sec_uid':'private-sec-id'}}
+
+    def test_sessions_deduplicate_ids_but_not_repeated_words_and_minimize_data(self):
+        first = self.archive.begin(self.anchor,'recording','/private/videos/a.mp4')
+        self.archive.record(first,self.event())
+        self.archive.record(first,self.event())
+        self.archive.record(first,self.event(identity='m2'))
+        self.archive.record(first,{'type':'gift','content':'not chat'})
+        self.archive.end('anchor-a','recording')
+        self.archive.record(first,self.event('late','m3'))
+        second = self.archive.begin(self.anchor,'recording')
+        self.archive.record(second,self.event('下一场'))
+        data = self.archive.messages(first)
+        self.assertEqual(len(data['messages']),2)
+        self.assertEqual(data['session']['count'],2)
+        self.assertEqual(data['session']['recording_file'],'a.mp4')
+        self.assertNotIn('private-id',json.dumps(data))
+        self.assertNotEqual(first,second)
+        self.assertEqual(len(self.archive.sessions()['sessions']),2)
+
+    def test_manual_and_recording_listeners_share_active_recording_session(self):
+        manual = self.archive.begin(self.anchor,'manual')
+        self.archive.record(manual,self.event('手动'))
+        recording = self.archive.begin(self.anchor,'recording')
+        self.assertNotEqual(manual,recording)
+        self.assertEqual(self.archive.messages(manual)['session']['state'],'completed')
+        self.assertEqual(self.archive.begin(self.anchor,'manual'),recording)
+        self.archive.end('anchor-a','manual')
+        self.archive.record(recording,self.event('录制','r1'))
+        self.assertEqual(self.archive.messages(recording)['session']['count'],1)
+        self.archive.end('anchor-a','recording')
+        self.assertNotEqual(self.archive.begin(self.anchor,'manual'),recording)
+
+    def test_pagination_search_and_separate_anchors(self):
+        identity=self.archive.begin(self.anchor,'recording')
+        other=self.archive.begin({'id':'b','name':'主播乙'},'recording')
+        for index in range(7):
+            self.archive.record(identity,self.event(f'第 {index} 条',str(index)))
+        self.archive.record(other,self.event('其他主播'))
+        first=self.archive.messages(identity,limit=3)
+        second=self.archive.messages(identity,cursor=first['next_cursor'],limit=3)
+        self.assertTrue(first['has_more'])
+        self.assertEqual(second['messages'][0]['content'],'第 3 条')
+        self.assertEqual(len(self.archive.messages(identity,query='观众一')['messages']),7)
+        self.assertEqual(self.archive.messages(identity,query='第 6')['messages'][0]['content'],'第 6 条')
+        self.assertEqual(len(self.archive.messages(other)['messages']),1)
+
+    def test_recovery_counts_flushed_lines_and_ignores_truncated_tail(self):
+        identity=self.archive.begin(self.anchor,'recording')
+        self.archive.record(identity,self.event())
+        with (self.root/f'{identity}.jsonl').open('a') as stream:
+            stream.write('{broken')
+        recovered=ChatArchive(self.root)
+        data=recovered.messages(identity)
+        self.assertEqual(data['session']['state'],'interrupted')
+        self.assertEqual(data['session']['count'],1)
+        self.assertEqual(len(data['messages']),1)
+        self.assertNotEqual(recovered.begin(self.anchor,'recording'),identity)
+
+    def test_local_text_is_small_and_content_limits_bound_growth(self):
+        identity=self.archive.begin(self.anchor,'recording')
+        for index in range(1000):
+            self.archive.record(identity,self.event('一条普通的中文弹幕',str(index)))
+        self.assertLess(self.archive.sessions()['total_bytes'],1024*1024)
+        self.archive.record(identity,self.event('x'*10000,'long'))
+        self.assertEqual(len(self.archive.messages(identity,query='xxxxx')['messages'][0]['content']),4000)
+        self.assertNotIn('cookie',(self.root/f'{identity}.jsonl').read_text())
+
+    def test_invalid_paths_symlinks_and_missing_files_are_not_read(self):
+        with self.assertRaises(ValueError):self.archive.messages('../config')
+        identity=self.archive.begin(self.anchor,'recording')
+        target=Path(self.temporary.name)/'outside';target.write_text('secret')
+        (self.root/f'{identity}.jsonl').symlink_to(target)
+        with self.assertRaises(ValueError):self.archive.messages(identity)
+
+    def test_disk_failure_isolated_from_recording_and_gifts(self):
+        state=AppState.__new__(AppState)
+        state.chat_archive=self.archive
+        state.gifts=Mock()
+        state.recorder=Mock()
+        state._manual_chat_anchor=self.anchor
+        with patch.object(self.archive,'record',side_effect=OSError('disk full')):
+            state._on_interaction_event(self.event())
+            state._on_interaction_event(self.event(identity='another'))
+        self.assertEqual(state.gifts.record.call_count,2)
+        self.assertEqual(state.recorder._append_log.call_count,1)
+
+    def test_recording_monitor_and_manual_listener_archive_same_message_once(self):
+        state=AppState.__new__(AppState)
+        state.chat_archive=self.archive
+        state.anchors=Mock()
+        state.anchors.find_id_by_name.return_value='anchor-a'
+        state.anchors.get.return_value=self.anchor
+        state.anchor_live_url=Mock(return_value='https://live.douyin.com/123')
+        state._recording_candidates={'主播甲':{'save_file_path':'/video/one.mp4'}}
+        state._gift_monitor_lock=threading.RLock()
+        state._gift_monitors={}
+        state.gifts=Mock()
+        state.recorder=Mock()
+        state._manual_chat_anchor=self.anchor
+        with patch('desktop_douyin.DouyinInteractionManager') as manager:
+            state._start_gift_monitor('主播甲')
+            callback=manager.call_args.kwargs['on_event']
+            callback(self.event())
+            state._on_interaction_event(self.event())
+            self.assertEqual(self.archive.sessions()['sessions'][0]['count'],1)
+            state._stop_gift_monitor('主播甲')
+            manager.return_value.stop_listening.assert_called_once()
+        self.assertEqual(self.archive.sessions()['sessions'][0]['state'],'completed')
+        self.assertEqual(self.archive.sessions()['sessions'][0]['recording_file'],'one.mp4')
+
+    def test_authenticated_archive_api_lists_and_searches_persisted_sessions(self):
+        identity=self.archive.begin(self.anchor,'recording')
+        self.archive.record(identity,self.event('API 搜索内容'))
+        self.archive.end()
+        state=Mock(chat_archive=self.archive)
+        server=ThreadingHTTPServer(('127.0.0.1',0),make_handler(state,'test-token'))
+        thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
+        try:
+            base=f'http://127.0.0.1:{server.server_port}/api/chat-archives'
+            with self.assertRaises(urllib.error.HTTPError) as denied:
+                urllib.request.urlopen(base,timeout=5)
+            self.assertEqual(denied.exception.code,403);denied.exception.close()
+            request=urllib.request.Request(base,headers={'X-LiveRecorder-Token':'test-token'})
+            with urllib.request.urlopen(request,timeout=5) as response:
+                self.assertEqual(json.load(response)['sessions'][0]['count'],1)
+            request=urllib.request.Request(base+f'/{identity}?query=API',headers={'X-LiveRecorder-Token':'test-token'})
+            with urllib.request.urlopen(request,timeout=5) as response:
+                self.assertEqual(json.load(response)['messages'][0]['content'],'API 搜索内容')
+        finally:
+            server.shutdown();server.server_close();thread.join(timeout=2)
+
+
+if __name__=='__main__':unittest.main()

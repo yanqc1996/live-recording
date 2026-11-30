@@ -19,7 +19,7 @@ class AnchorPresenceTests(unittest.TestCase):
         with ExitStack() as stack:
             dependencies = ['RoomStore', 'AnchorStore', 'SettingsStore', 'UpdateManager',
                             'RecentRecordingCache', 'MediaIntegrityStore', 'RecorderProcess',
-                            'GiftLedger', 'LazyDouyinInteraction', 'WorkPullManager',
+                            'GiftLedger', 'ChatArchive', 'LazyDouyinInteraction', 'WorkPullManager',
                             'BaiduPanUploadManager', 'RecordingTaskQueue']
             mocks = {name: stack.enter_context(patch('desktop_app.' + name)) for name in dependencies}
             stack.enter_context(patch.object(AppState, 'output_path', return_value=Path('/tmp/recorder-init-test')))

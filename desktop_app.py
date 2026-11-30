@@ -26,6 +26,7 @@ from desktop_core import RecorderProcess, RoomStore, SettingsStore, normalize_re
 from desktop_media_library import MediaLibrary, RecentRecordingCache, group_recordings, media_audio_command, merge_recording_group, scan_recordings
 from desktop_integrity import MediaIntegrityStore
 from desktop_gifts import GiftLedger
+from desktop_chat_archive import ChatArchive
 from desktop_tasks import RecordingTaskQueue
 from desktop_update import UpdateManager
 from desktop_work_pull import WorkPullManager
@@ -140,7 +141,10 @@ class AppState:
         self._anchor_refresh_lock = threading.Lock()
         self._anchor_refresh_started = False
         self.gifts = GiftLedger(PROJECT_ROOT / "config" / "gift_ledger.json")
-        self.interaction = LazyDouyinInteraction(on_event=self.gifts.record)
+        self.chat_archive = ChatArchive(PROJECT_ROOT / 'chat_archives')
+        self._manual_chat_anchor = None
+        self._chat_error_at = 0.0
+        self.interaction = LazyDouyinInteraction(on_event=self._on_interaction_event)
         self.work_pull = WorkPullManager(PROJECT_ROOT / "douyin_work_pull" / "state.json", self.output_path())
         self._last_upload_reconcile = 0.0
         self._disk_stop_triggered = False
@@ -153,6 +157,35 @@ class AppState:
 
     def sync_recording_rooms(self) -> list[dict]:
         return self.rooms.sync_from_anchors(self.anchors.list())
+
+    def _chat_call(self, method: str, *args):
+        archive = getattr(self, 'chat_archive', None)
+        if archive is None:
+            return None
+        try:
+            return getattr(archive, method)(*args)
+        except Exception as exc:
+            now = time.time()
+            if now - getattr(self, '_chat_error_at', 0) > 60:
+                self._chat_error_at = now
+                self.recorder._append_log(f'桌面控制台：弹幕本地归档失败，录制不受影响：{exc}')
+            return None
+
+    def _on_interaction_event(self, event: dict) -> None:
+        try:
+            self.gifts.record(event)
+        finally:
+            anchor = getattr(self, '_manual_chat_anchor', None)
+            if anchor:
+                identity = self._chat_call('begin', anchor, 'manual')
+                if identity:
+                    self._chat_call('record', identity, event)
+
+    def _end_manual_chat(self) -> None:
+        anchor = getattr(self, '_manual_chat_anchor', None)
+        self._manual_chat_anchor = None
+        if anchor:
+            self._chat_call('end', anchor['id'], 'manual')
 
     def anchor_live_url(self, anchor_id: str) -> str:
         anchor = self.anchors.get(anchor_id)
@@ -294,8 +327,8 @@ class AppState:
             self._enqueue_recording_finalization(completed_name)
 
     def _enqueue_recording_finalization(self, completed_name: str) -> None:
+        candidate = self._recording_candidates.pop(completed_name, None)
         self._stop_gift_monitor(completed_name)
-        candidate = self._recording_candidates.get(completed_name)
         if not candidate:
             return
         settings = candidate.get('settings') or self.settings.load()
@@ -304,7 +337,6 @@ class AppState:
             {"candidate": candidate, "settings": settings},
             dedupe_key=str(candidate.get("save_file_path") or ""),
         )
-        self._recording_candidates.pop(completed_name, None)
         self.recorder._append_log(f"桌面控制台：已创建可恢复的录像整理任务：{completed_name}")
 
     def _process_recording_task(self, task: dict) -> None:
@@ -347,15 +379,26 @@ class AppState:
             with self._gift_monitor_lock:
                 if anchor_id in self._gift_monitors:
                     return
+                candidate = self._recording_candidates.get(record_name)
+                if not candidate:
+                    return
                 context = self.gifts.begin(anchor, room_url)
+                archive_id = self._chat_call('begin', anchor, 'recording', candidate.get('save_file_path', ''))
+                def record_event(event):
+                    try:
+                        self.gifts.record(event, context)
+                    finally:
+                        if archive_id:
+                            self._chat_call('record', archive_id, event)
                 from desktop_douyin import DouyinInteractionManager
-                manager = DouyinInteractionManager(on_event=lambda event, ctx=context: self.gifts.record(event, ctx))
+                manager = DouyinInteractionManager(on_event=record_event)
                 self._gift_monitors[anchor_id] = manager
-            manager.start_listening(room_url)
-            self.recorder._append_log(f"桌面控制台：已自动开始 {record_name} 的礼物与音浪统计")
+                manager.start_listening(room_url, room_identity={**anchor})
+            self.recorder._append_log(f"桌面控制台：已自动开始 {record_name} 的礼物统计与本地弹幕归档")
         except Exception as exc:
             with self._gift_monitor_lock:
                 self._gift_monitors.pop(anchor_id, None)
+            self._chat_call('end', anchor_id, 'recording', 'failed')
             self.recorder._append_log(f"桌面控制台：{record_name} 礼物监听启动失败：{exc}")
 
     def _stop_gift_monitor(self, record_name: str) -> None:
@@ -370,6 +413,8 @@ class AppState:
                 self.recorder._append_log(f"桌面控制台：已结束 {record_name} 的本场礼物统计")
             except Exception:
                 pass
+        if anchor_id:
+            self._chat_call('end', anchor_id, 'recording')
 
     def stop_all_gift_monitors(self) -> None:
         with self._gift_monitor_lock:
@@ -380,6 +425,7 @@ class AppState:
                 manager.stop_listening()
             except Exception:
                 pass
+        self._chat_call('end', '', 'recording')
 
     def _merge_and_enqueue_completed_recording(self, candidate: dict, settings: dict) -> None:
         """Finalize only this closed recording batch; uploading is optional."""
@@ -765,6 +811,13 @@ def make_handler(state: AppState, token: str):
                             item["upload_status"] = statuses.get(item["path"], "untracked") if item.get("source") == "recording" else "not_applicable"
                             item["archive_detail"] = archive_details.get(item["path"], {})
                     self._json({"library": library, "upload_reconciliation": reconciliation})
+                elif path == '/api/chat-archives':
+                    self._json(state.chat_archive.sessions())
+                elif path.startswith('/api/chat-archives/'):
+                    query = parse_qs(urlparse(self.path).query)
+                    self._json(state.chat_archive.messages(path.split('/')[-1],
+                        query.get('query', [''])[0][:200], int(query.get('cursor', ['0'])[0]),
+                        int(query.get('limit', ['100'])[0])))
                 elif path == "/api/media/preview":
                     self._serve_media_preview()
                 elif path == "/api/media/audio-preview":
@@ -1051,12 +1104,20 @@ def make_handler(state: AppState, token: str):
                         for key in ("name", "web_rid", "room_id", "platform_user_id", "sec_user_id")
                     }
                     room_identity["id"] = anchor.get("id", "")
-                    self._json({"interaction": state.interaction.start_listening(
-                        room_url, room_identity=room_identity
-                    )})
+                    state._end_manual_chat()
+                    state._manual_chat_anchor = anchor if anchor.get('id') else None
+                    if anchor.get('id'):
+                        state._chat_call('begin', anchor, 'manual')
+                    try:
+                        result = state.interaction.start_listening(room_url, room_identity=room_identity)
+                    except Exception:
+                        state._end_manual_chat()
+                        raise
+                    self._json({"interaction": result})
                 elif path == "/api/interaction/stop":
                     state.gifts.end()
                     self._json({"interaction": state.interaction.stop_listening()})
+                    state._end_manual_chat()
                 elif path == "/api/interaction/send":
                     self._json(state.interaction.send_chat(str(body.get("content", ""))))
                 elif path == "/api/interaction/audio-source":
@@ -1163,6 +1224,7 @@ def main() -> None:
         state.interaction.stop_audio()
         state.interaction.stop_listening()
         state.stop_all_gift_monitors()
+        state._end_manual_chat()
         state.recording_tasks.stop()
         server.server_close()
 

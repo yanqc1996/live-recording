@@ -21,8 +21,15 @@ mediaFiles[1].archive_detail={upload_evidence:'history'};
 mediaFiles[2].archive_detail={upload_evidence:'task'};
 library.anchors[0].recording_sessions=[{id:'session-preview',anchor:anchors[0].name,started_at:now,segment_count:2,total_size:9*1024**3,format:'MP4',settled:true,merged_file:mediaFiles[0],files:mediaFiles}];
 let failAction = false;
+const chatArchiveSession={id:'a'.repeat(32),anchor:'小婷winko',source:'recording',started_at:now-3600,state:'completed',count:2,bytes:2048,recording_file:'一段已经上传并删除的视频.mp4',note:'仅保存本机收到的文字弹幕'};
 const server = http.createServer((req, res) => {
   if (req.url === '/seed') { res.setHeader('Content-Type', 'text/html'); res.end('<!doctype html><title>Offline UI preview</title>'); }
+  else if (req.url.startsWith('/api/chat-archives')) {
+    res.setHeader('Content-Type','application/json');
+    const url=new URL(req.url,'http://fixture');
+    const rows=[{time:now-3500,elapsed:100,nickname:'测试观众',content:'本地弹幕测试内容'},{time:now-3400,elapsed:200,nickname:'另一位观众',content:'不会上传的聊天记录'}];
+    res.end(JSON.stringify(url.pathname==='/api/chat-archives'?{sessions:[chatArchiveSession],total_bytes:2048}:{session:chatArchiveSession,messages:rows.filter(row=>!url.searchParams.get('query')||`${row.nickname} ${row.content}`.includes(url.searchParams.get('query'))),next_cursor:2,has_more:false}));
+  }
   else if (req.url === '/api/interaction/start' || req.url === '/api/interaction/stop') {
     let body = ''; req.on('data', chunk => { body += chunk; }); req.on('end', () => {
       const payload = JSON.parse(body || '{}');
@@ -140,6 +147,13 @@ app.whenReady().then(async () => {
     await settle();
     if (!await win.webContents.executeJavaScript(`document.querySelector('.mediaCards')?.textContent.includes('没有匹配文件') && !document.querySelector('.mediaFileCard')`)) throw new Error('Media file search did not filter the list');
     await shot('library-narrow', 'library', 390, 760);
+    await win.webContents.executeJavaScript(`Array.from(document.querySelectorAll('button')).find(el=>el.textContent==='查看弹幕').click()`);
+    await settle();
+    if (!await win.webContents.executeJavaScript(`document.querySelector('.archiveChatMessages')?.textContent.includes('本地弹幕测试内容')`)) throw new Error('Local chat archive messages did not load');
+    await win.webContents.executeJavaScript(`(()=>{const input=document.querySelector('input[aria-label="搜索本场弹幕"]');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,'不会上传');input.dispatchEvent(new Event('input',{bubbles:true}));})()`);
+    await new Promise(resolve=>setTimeout(resolve,450));
+    if (!await win.webContents.executeJavaScript(`document.querySelector('.archiveChatMessages')?.textContent.includes('不会上传的聊天记录') && !document.querySelector('.archiveChatMessages')?.textContent.includes('本地弹幕测试内容')`)) throw new Error('Local chat archive search failed');
+    await fs.promises.writeFile(path.join(output,'chat-archive-390.png'),(await win.webContents.capturePage()).toPNG());
     await shot('settings', 'settings');
     await win.webContents.executeJavaScript(`(()=>{const input=document.querySelector('.fieldGrid input');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,'/preview/new-output');input.dispatchEvent(new Event('input',{bubbles:true}));})()`);
     await settle();
