@@ -33,7 +33,7 @@ export function QuickActions({state,refresh,notify,startAudio,clearAudio}:{state
   const resume=async()=>{await window.liveRecorderDesktop?.resumeAudio();setProtectedAudio(false)};
   const anchors=sortedAnchors(state, query);
   return <>
-    <Group className="quickToolbar" mb="sm"><Button size="xs" variant="default" onClick={()=>setOpen(true)}>快捷操作 <kbd>{window.liveRecorderDesktop?.platform === 'darwin' ? '⌘ ⇧ K' : 'Ctrl ⇧ K'}</kbd></Button><Button size="xs" variant="subtle" onClick={()=>window.liveRecorderDesktop?.openMiniControls().catch(e=>notify(e.message,true))}>打开悬浮条</Button>{protectedAudio&&<Button size="xs" color="orange" onClick={()=>run(resume)}>声音保护已触发 · 允许再次播放</Button>}</Group>
+    <Group className="quickToolbar" mb="sm"><Button size="xs" variant="default" onClick={()=>setOpen(true)}>快捷操作 <kbd>{window.liveRecorderDesktop?.platform === 'darwin' ? '⌘ ⇧ K' : 'Ctrl ⇧ K'}</kbd></Button><Button size="xs" variant="subtle" onClick={()=>window.liveRecorderDesktop?.openMiniControls().catch(e=>notify(e.message,true))}>{window.liveRecorderDesktop?.platform === 'darwin' ? '顶部主播面板' : '打开悬浮条'}</Button>{protectedAudio&&<Button size="xs" color="orange" onClick={()=>run(resume)}>声音保护已触发 · 允许再次播放</Button>}</Group>
     <Modal opened={open} onClose={()=>setOpen(false)} title="快捷操作" size="lg">
       <TextInput data-autofocus placeholder="搜索主播名称" value={query} onChange={e=>setQuery(e.currentTarget.value)} mb="md"/>
       {!anchors.length&&<Text c="dimmed">没有匹配的主播</Text>}

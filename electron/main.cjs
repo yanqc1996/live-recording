@@ -3,6 +3,7 @@ const { spawn } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 const { LOGIN_COOKIE_NAMES, parseCookieHeader } = require('./douyin-cookie.cjs');
+const { panelBounds, liveSummary } = require('./tray-panel.cjs');
 
 const DOUYIN_PARTITION = 'persist:douyin-auth';
 const DOUYIN_LOGIN_URL = 'https://www.douyin.com/';
@@ -13,6 +14,8 @@ app.setName('Live Studio');
 
 let mainWindow = null;
 let miniWindow = null;
+let miniOpening = false;
+let miniHiddenAt = 0;
 let loginWindow = null;
 let senderWindow = null;
 let senderQueue = Promise.resolve();
@@ -367,6 +370,7 @@ async function ensureAutomaticRecording() {
 }
 
 function showMainWindow() {
+  if (process.platform === 'darwin') miniWindow?.hide();
   if (!mainWindow || mainWindow.isDestroyed()) return;
   if (process.platform === 'darwin') app.dock.show();
   if (mainWindow.isMinimized()) mainWindow.restore();
@@ -398,13 +402,17 @@ function miniBounds(saved = {}) {
 }
 
 async function openMiniWindow() {
+  if (miniOpening) return;
   if (miniWindow && !miniWindow.isDestroyed()) {
+    if (process.platform === 'darwin') positionMiniPanel();
     miniWindow.show();
     miniWindow.focus();
     return;
   }
+  miniOpening = true;
+  const menuPanel = process.platform === 'darwin';
   miniWindow = new BrowserWindow({
-    ...miniBounds(loadWindowState().mini || {}),
+    ...(menuPanel ? miniPanelBounds() : miniBounds(loadWindowState().mini || {})),
     minWidth: 336,
     maxWidth: 336,
     minHeight: 58,
@@ -429,16 +437,37 @@ async function openMiniWindow() {
   miniWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
   miniWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   miniWindow.webContents.on('will-navigate', (event, url) => {
-    if (url !== `${backendUrl}&mini=1`) event.preventDefault();
+    if (url !== `${backendUrl}&mini=1${menuPanel ? '&tray=1' : ''}`) event.preventDefault();
   });
+  if (menuPanel) {
+    miniWindow.on('blur', () => miniWindow?.hide());
+    miniWindow.on('hide', () => { miniHiddenAt = Date.now(); });
+  }
   miniWindow.on('moved', () => {
+    if (menuPanel) return;
     if (!miniWindow || miniWindow.isDestroyed()) return;
     const { x, y } = miniWindow.getBounds();
     saveWindowState({ mini: { x, y } });
   });
   miniWindow.on('closed', () => { miniWindow = null; });
-  await miniWindow.loadURL(`${backendUrl}&mini=1`);
-  miniWindow.show();
+  try {
+    await miniWindow.loadURL(`${backendUrl}&mini=1${menuPanel ? '&tray=1' : ''}`);
+    if (menuPanel) positionMiniPanel();
+    miniWindow.show();
+    miniWindow.focus();
+  } catch (error) {
+    miniWindow?.destroy();
+    throw error;
+  } finally { miniOpening = false; }
+}
+
+function miniPanelBounds() {
+  const icon = tray?.getBounds() || { ...screen.getCursorScreenPoint(), width: 0, height: 0 };
+  return panelBounds(icon, screen.getDisplayMatching(icon).workArea);
+}
+
+function positionMiniPanel() {
+  miniWindow?.setBounds(miniPanelBounds());
 }
 
 function trayIcon() {
@@ -456,9 +485,10 @@ function rebuildTrayMenu() {
   const uploads = trayState?.baidupan || {};
   const uploading = Array.isArray(uploads.progresses) ? uploads.progresses.length : 0;
   const pending = Number(uploads.pending || 0);
-  tray.setToolTip(recording ? `Live Studio · Recording ${recordingRooms || ''}`.trim() : 'Live Studio · Background idle');
-  if (process.platform === 'darwin') tray.setTitle(recording ? ' ●' : '');
-  tray.setContextMenu(Menu.buildFromTemplate([
+  const summary = liveSummary(trayState);
+  tray.setToolTip(summary.tooltip);
+  if (process.platform === 'darwin') tray.setTitle(summary.title);
+  const menu = Menu.buildFromTemplate([
     { label: recording ? `● Recording${recordingRooms ? ` · ${recordingRooms} rooms` : ''}` : '○ Recorder idle', enabled: false },
     { label: uploading ? `Cloud upload · ${uploading} files` : pending ? `Upload queue · ${pending} tasks` : 'Upload queue idle', enabled: false },
     { type: 'separator' },
@@ -477,13 +507,17 @@ function rebuildTrayMenu() {
         }
       }
     },
-    { label: 'Open Floating Controls', click: () => openMiniWindow().catch((error) => dialog.showErrorBox('Unable to open floating controls', error.message)) },
+    { label: '查看主播状态', click: () => openMiniWindow().catch((error) => dialog.showErrorBox('无法打开主播面板', error.message)) },
     { label: 'Open Live Studio', click: showMainWindow },
     { label: 'Hide Window', enabled: Boolean(mainWindow?.isVisible()), click: hideMainWindow },
     { type: 'separator' },
     { label: 'Quit Live Studio', click: () => app.quit() }
-  ]));
+  ]);
+  if (process.platform !== 'darwin') tray.setContextMenu(menu);
+  else trayMenu = menu;
 }
+
+let trayMenu = null;
 
 async function refreshTray() {
   try {
@@ -499,6 +533,14 @@ async function refreshTray() {
 function createTray() {
   if (tray) return;
   tray = new Tray(trayIcon());
+  if (process.platform === 'darwin') {
+    tray.on('click', () => {
+      // A tray click may blur the panel before Electron delivers this event.
+      if (miniWindow?.isVisible()) miniWindow.hide();
+      else if (Date.now() - miniHiddenAt > 200) openMiniWindow().catch(error => dialog.showErrorBox('无法打开主播面板', error.message));
+    });
+    tray.on('right-click', () => { miniWindow?.hide(); if (trayMenu) tray.popUpContextMenu(trayMenu); });
+  }
   rebuildTrayMenu();
   refreshTray().catch(() => {});
   trayRefreshTimer = setInterval(() => refreshTray().catch(() => {}), 3000);
@@ -872,6 +914,7 @@ function registerIpc() {
   });
   ipcMain.handle('window:mini-expanded', (event, expanded) => {
     if (!miniWindow || event.sender.id !== miniWindow.webContents.id) throw new Error('Invalid floating window');
+    if (process.platform === 'darwin') { positionMiniPanel(); return; }
     const bounds = miniWindow.getBounds();
     const area = screen.getDisplayMatching(bounds).workArea;
     const height = expanded ? Math.min(540, area.height) : 58;
@@ -879,7 +922,8 @@ function registerIpc() {
   });
   ipcMain.handle('window:close-mini', event => {
     validateAppSender(event);
-    miniWindow?.close();
+    if (process.platform === 'darwin') miniWindow?.hide();
+    else miniWindow?.close();
     return { ok: true };
   });
   ipcMain.handle('quick:status', event => {

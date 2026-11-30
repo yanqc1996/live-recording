@@ -39,7 +39,7 @@ app.whenReady().then(async () => {
     win.setContentSize(width, height);
     await win.loadURL(url + '/seed');
     await win.webContents.executeJavaScript(`localStorage.setItem('liveRecorderLanguage','zh');localStorage.setItem('liveRecorderLastView',${JSON.stringify(page)});localStorage.setItem('liveRecorderTheme',${JSON.stringify(theme)});localStorage.setItem('liveRecorderSelectedAnchor','0');localStorage.setItem('liveRecorderCompactMode',${JSON.stringify(modes.compact?'1':'0')});localStorage.setItem('liveRecorderWorkMode',${JSON.stringify(modes.work?'1':'0')});`);
-    await win.loadURL(url + (mini ? '/?mini=1' : '/'));
+    await win.loadURL(url + (mini ? `/?mini=1${modes.tray ? '&tray=1' : ''}` : '/'));
     let ready = false;
     for (let attempt=0; attempt<40; attempt++) {
       ready = await win.webContents.executeJavaScript(mini ? `!!document.querySelector('.miniBar') && !document.body.textContent.includes('正在连接…')` : `!!document.querySelector('.workspace') && !document.querySelector('[aria-busy="true"]')`);
@@ -49,7 +49,7 @@ app.whenReady().then(async () => {
     if (!ready) throw new Error(name + ': UI did not finish loading');
     await win.webContents.executeJavaScript(`document.fonts.ready.then(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))))`);
     await settle();
-    if (mini) { await win.webContents.executeJavaScript(`document.querySelector('.miniPrimary').click()`); await settle(); }
+    if (mini && !modes.tray) { await win.webContents.executeJavaScript(`document.querySelector('.miniPrimary').click()`); await settle(); }
     await fs.promises.writeFile(path.join(output, `${name}.png`), (await win.webContents.capturePage()).toPNG());
     const overflow = await win.webContents.executeJavaScript(`({width:innerWidth,scroll:document.documentElement.scrollWidth,heading:document.querySelector('h3')?.textContent,selected:document.querySelector('.miniAnchor.selected')?.textContent})`);
     console.log(name, JSON.stringify(overflow));
@@ -154,6 +154,8 @@ app.whenReady().then(async () => {
     await win.webContents.executeJavaScript(`document.querySelector('.miniAnchorSelect').click();document.querySelector('.miniShell').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));`);
     await settle();
     if (await win.webContents.executeJavaScript(`!!document.querySelector('.miniPanel')`)) throw new Error('Escape did not collapse floating controls');
+    await shot('tray-panel', 'record', 336, 540, true, 'dark', {tray:true});
+    if (!await win.webContents.executeJavaScript(`document.querySelector('.miniPanel') && document.querySelectorAll('.miniAnchor').length===4 && document.querySelector('.miniLiveCount').textContent==='2 位开播' && !document.querySelector('.miniPrimary') && !Array.from(document.querySelectorAll('.miniAnchorSelect')).some(el=>el.textContent.includes('叫我小榕'))`)) throw new Error('Menu-bar panel did not expand or exclude unmonitored anchors');
     await shot('quick', 'record');
     await win.webContents.executeJavaScript(`Array.from(document.querySelectorAll('button')).find(b=>b.textContent.includes('快捷操作')).click()`);
     await settle();
