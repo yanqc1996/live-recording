@@ -215,6 +215,12 @@
 .miniChatFeed { max-height: 90px; overflow-y: auto; font-size: 11px; color: #b5c7de; overflow-wrap: anywhere; }
 .miniChatFeed > div { padding: 4px 0; }
 .miniChatFeed strong { color: #d5e2f3; margin-right: 5px; font-size: 10px; }
+/* One outer scroll region keeps the anchor list from collapsing when both
+   chat and additional controls are expanded in the fixed-height tray window. */
+.miniShell.expanded .miniPanel { overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: #40506a transparent; }
+.miniShell.expanded .miniPanel > * { flex-shrink: 0; }
+.miniShell.expanded .miniAnchorList { flex: 0 0 auto; overflow: visible; }
+.miniShell.expanded .miniMore { max-height: none; overflow: visible; }
 .archiveChatMessages > div { padding: 10px 0; border-bottom: 1px solid var(--border, #2b3546); overflow-wrap: anywhere; }
 .dataBoard { display: grid; gap: 20px; min-width: 0; }
 .dataBoard .taskCard { margin: 0; min-width: 0; }

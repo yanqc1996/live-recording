@@ -211,6 +211,18 @@ app.whenReady().then(async () => {
     await win.webContents.executeJavaScript(`document.querySelectorAll('.miniLiveActions button')[1].click()`); await settle();
     if (!await win.webContents.executeJavaScript(`document.querySelectorAll('.miniSessionLine')[1].textContent.includes('hillusion') && document.querySelector('.miniChatFeed').textContent.includes('当前场消息') && !document.querySelector('.miniChatFeed').textContent.includes('旧场消息')`)) throw new Error('Listener identity or session cursor is incorrect');
     await fs.promises.writeFile(path.join(output,'mini-live-session.png'),(await win.webContents.capturePage()).toPNG());
+    await win.webContents.executeJavaScript(`document.querySelector('.miniMore').open=true;document.querySelector('.miniChat').open=true;document.querySelector('.miniPanel').scrollTop=0`);
+    await settle();
+    if (!await win.webContents.executeJavaScript(`(()=>{const panel=document.querySelector('.miniPanel'),list=document.querySelector('.miniAnchorList');return panel.scrollHeight>panel.clientHeight && getComputedStyle(panel).overflowY==='auto' && list.clientHeight>=100})()`)) throw new Error('Expanded chat/actions collapsed anchor list or lost outer scrolling');
+    // Hidden windows do not reliably receive native wheel input. Exercise the
+    // actual DOM scroll container without showing/focusing the user's window.
+    await win.webContents.executeJavaScript(`document.querySelector('.miniPanel').scrollBy(0,500)`);
+    await settle();
+    if (!await win.webContents.executeJavaScript(`document.querySelector('.miniPanel').scrollTop>0`)) throw new Error('Expanded tray panel did not scroll');
+    await win.webContents.executeJavaScript(`const panel=document.querySelector('.miniPanel');panel.scrollTop=panel.scrollHeight`);
+    await settle();
+    if (!await win.webContents.executeJavaScript(`(()=>{const panel=document.querySelector('.miniPanel').getBoundingClientRect(),button=document.querySelector('.miniGlobal').getBoundingClientRect();return button.top>=panel.top && button.bottom<=panel.bottom})()`)) throw new Error('Bottom controls unreachable by scrolling');
+    await fs.promises.writeFile(path.join(output,'mini-expanded-scroll.png'),(await win.webContents.capturePage()).toPNG());
     await win.webContents.executeJavaScript(`Array.from(document.querySelectorAll('.miniAnchorSelect')).find(el=>el.textContent.includes('许枝')).click()`); await settle();
     if (!await win.webContents.executeJavaScript(`Array.from(document.querySelectorAll('.miniLiveActions button')).every(el=>el.disabled)`)) throw new Error('Offline/unknown anchor controls must be disabled');
     await win.webContents.executeJavaScript(`document.querySelector('.miniSessionLine button').click()`); await settle();
