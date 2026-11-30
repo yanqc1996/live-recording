@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
-const { assertIdle, launchHidden, APP_PROCESS_PATTERN } = require('../scripts/update_local.cjs');
+const { assertIdle, launchHidden, APP_PROCESS_PATTERN, assertQuietProof } = require('../scripts/update_local.cjs');
 
 test('process detection includes hidden startup arguments but not helpers', () => {
   const pattern = new RegExp(APP_PROCESS_PATTERN);
@@ -15,7 +15,17 @@ test('process detection includes hidden startup arguments but not helpers', () =
 test('installer launches without activation, with explicit hidden startup flags', async () => {
   let command;
   await launchHidden(async (...args) => { command = args; });
-  assert.deepEqual(command, ['open', ['-g', '-j', '/Applications/Live Studio.app', '--args', '--background', '--quiet-update']]);
+  assert.deepEqual(command, ['open', ['-g', '-j', '/Applications/Live Studio.app', '--args', '--background', '--quiet-update', '--verify-quiet-startup']]);
+});
+
+test('quiet proof requires actual hidden windows, delayed activation checks and fresh matching identity', () => {
+  const proof = { pid: 10, version: 'v', commit: 'c', ready: true, quiet: true, activationProbePassed: true,
+    checkedAt: Date.now(), userOpened: false, mainVisible: false, miniVisible: false, unexpectedShows: 0, ignoredActivations: 2 };
+  assert.doesNotThrow(() => assertQuietProof(proof, '10', 'v', 'c'));
+  for (const patch of [{ mainVisible: true }, { miniVisible: true }, { unexpectedShows: 1 }, { userOpened: true },
+    { activationProbePassed: false }, { ignoredActivations: 0 }, { checkedAt: 0 }, { pid: 11 }, { commit: 'old' }]) {
+    assert.throws(() => assertQuietProof({ ...proof, ...patch }, '10', 'v', 'c'));
+  }
 });
 
 test('updater refuses active recordings and uploads, permits monitoring only', () => {

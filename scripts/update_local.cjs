@@ -49,7 +49,29 @@ async function until(check, message, count = 150) {
 }
 
 async function launchHidden(executor = exec) {
-  await executor('open', ['-g', '-j', installed, '--args', '--background', '--quiet-update']);
+  await executor('open', ['-g', '-j', installed, '--args', '--background', '--quiet-update', '--verify-quiet-startup']);
+}
+
+function assertQuietProof(proof, pid, version, commit) {
+  if (proof.pid !== Number(pid) || proof.version !== version || proof.commit !== commit || !proof.ready ||
+      !proof.quiet || !proof.activationProbePassed || Date.now() - proof.checkedAt > 3000) throw new Error('静默启动证明尚未就绪');
+  if (proof.userOpened || proof.mainVisible || proof.miniVisible || proof.unexpectedShows || proof.ignoredActivations < 2) {
+    throw new Error('静默启动检查未通过：窗口可见、被用户打开或激活保护异常');
+  }
+}
+
+async function verifyQuietStartup(version, commit) {
+  const pid = await runningPid();
+  const file = path.join(data, `quiet-startup-${pid}.json`);
+  await until(() => {
+    if (!fs.existsSync(file)) return false;
+    const proof = JSON.parse(fs.readFileSync(file, 'utf8'));
+    return proof.ready && proof.activationProbePassed;
+  }, '静默窗口验证超时');
+  for (let i = 0; i < 12; i++) {
+    assertQuietProof(JSON.parse(fs.readFileSync(file, 'utf8')), pid, version, commit);
+    await pause(250);
+  }
 }
 
 async function ready(version, commit) {
@@ -162,6 +184,7 @@ async function main() {
     fs.renameSync(stage, installed); replaced = true;
     await launchHidden();
     const current = await ready(version, commit);
+    await verifyQuietStartup(version, commit);
     if (wasRunning && !current.state.status?.running) await current.api('/api/start', { settings: current.state.settings || {} });
     const verified = await current.api('/api/state');
     if (wasRunning && !verified.status?.running) throw new Error('巡检未恢复');
@@ -171,7 +194,7 @@ async function main() {
       if (match && match[1] !== version) fs.renameSync(path.join(dist, name), path.join(backup, name));
     }
     fs.renameSync(built, path.join(backup, 'Live Studio-build-copy.app'));
-    note(`更新成功：${version} (${commit})，后台启动，巡检${verified.status?.running ? '已开启' : '保持关闭'}。`);
+    note(`更新成功：${version} (${commit})，静默窗口及延迟激活检查通过，巡检${verified.status?.running ? '已开启' : '保持关闭'}。`);
     note(`旧版可恢复备份：${backup}\n检查日志：${directory}`);
   } catch (error) {
     // Never interrupt a new recording merely to roll back a failed validation.
@@ -201,4 +224,4 @@ async function main() {
 }
 
 if (require.main === module) main().catch(error => { console.error(error.message); process.exitCode = 1; });
-module.exports = { assertIdle, launchHidden, APP_PROCESS_PATTERN };
+module.exports = { assertIdle, launchHidden, APP_PROCESS_PATTERN, assertQuietProof };

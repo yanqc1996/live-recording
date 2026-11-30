@@ -5,6 +5,10 @@ const path = require('node:path');
 const { LOGIN_COOKIE_NAMES, parseCookieHeader } = require('./douyin-cookie.cjs');
 const { panelBounds, liveSummary } = require('./tray-panel.cjs');
 const { trayIcon } = require('./tray-icon.cjs');
+const { createQuietStartup } = require('./quiet-startup.cjs');
+
+const quietStartup = createQuietStartup(process.argv.includes('--quiet-update'));
+if (process.platform === 'darwin' && process.argv.includes('--quiet-update')) app.setActivationPolicy('accessory');
 
 const DOUYIN_PARTITION = 'persist:douyin-auth';
 const DOUYIN_LOGIN_URL = 'https://www.douyin.com/';
@@ -36,6 +40,9 @@ let trayRefreshTimer = null;
 let trayState = null;
 let powerBlockerId = null;
 let notificationSnapshot = null;
+let quietProofTimer = null;
+let quietUiReady = false;
+let activationProbePassed = false;
 const activeNotifications = new Set();
 
 const BACKGROUND_DEFAULTS = {
@@ -372,6 +379,8 @@ async function ensureAutomaticRecording() {
 }
 
 function showMainWindow() {
+  quietStartup.requestUserOpen();
+  if (process.platform === 'darwin' && process.argv.includes('--quiet-update')) app.setActivationPolicy('regular');
   if (process.platform === 'darwin') miniWindow?.hide();
   if (!mainWindow || mainWindow.isDestroyed()) return;
   if (process.platform === 'darwin') app.dock.show();
@@ -1020,6 +1029,7 @@ async function createMainWindow() {
       webSecurity: true
     }
   });
+  quietStartup.protect(mainWindow);
   mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   mainWindow.on('move', saveCompactWindowBounds);
   mainWindow.on('resize', saveCompactWindowBounds);
@@ -1091,14 +1101,39 @@ else {
       }, 2500);
     });
     app.on('activate', () => {
+      if (quietStartup.shouldIgnoreActivation()) return;
       if (!mainWindow) createMainWindow();
       else showMainWindow();
     });
+    quietUiReady = true;
+    if (process.argv.includes('--quiet-update')) {
+      const proofPath = path.join(app.getPath('userData'), `quiet-startup-${process.pid}.json`);
+      const writeProof = () => {
+        const temporary = `${proofPath}.tmp`;
+        const proof = { pid: process.pid, version: app.getVersion(), commit: buildCommit(),
+          ready: quietUiReady, activationProbePassed, checkedAt: Date.now(),
+          mainVisible: Boolean(mainWindow?.isVisible()), miniVisible: Boolean(miniWindow?.isVisible()),
+          ...quietStartup.snapshot() };
+        try { fs.writeFileSync(temporary, JSON.stringify(proof), { mode: 0o600 }); fs.renameSync(temporary, proofPath); }
+        catch (error) { console.error('Unable to write quiet-startup proof:', error.message); }
+      };
+      writeProof();
+      quietProofTimer = setInterval(writeProof, 250);
+      quietProofTimer.unref();
+      setTimeout(() => { clearInterval(quietProofTimer); quietProofTimer = null; }, 60000).unref();
+      if (process.argv.includes('--verify-quiet-startup')) {
+        // Exercise the same handler as native activation, including a delayed
+        // activation after the backend and renderer have finished loading.
+        app.emit('activate');
+        setTimeout(() => { app.emit('activate'); activationProbePassed = true; writeProof(); }, 2000);
+      }
+    }
   });
 }
 
 app.on('before-quit', (event) => {
   if (quitting) {
+    if (quietProofTimer) clearInterval(quietProofTimer);
     if (backend && !backend.killed) backend.kill(process.platform === 'win32' ? undefined : 'SIGINT');
     return;
   }
