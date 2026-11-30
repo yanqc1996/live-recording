@@ -4,6 +4,30 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const { assertIdle, launchHidden, APP_PROCESS_PATTERN, assertQuietProof, restoreMonitoring } = require('../scripts/update_local.cjs');
+const { pauseForReplacement, resumeAfterReplacement } = require('../scripts/update_local.cjs');
+
+test('replacement saves recordings, pauses new uploads, and restores only its own tasks', async () => {
+  let running=true,paused=false,task='uploading';
+  const calls=[];
+  const api=async(route,body)=>{
+    calls.push(route);
+    if(route==='/api/stop')running=false;
+    if(route==='/api/start')running=true;
+    if(route==='/api/baidupan/pause')paused=body.paused;
+    if(route==='/api/baidupan/new/pause')task='paused';
+    if(route==='/api/baidupan/new/retry')task='pending';
+    return {status:{running,room_states:{a:{state:running?'recording':'waiting'}}},settings:{},
+      baidupan:{paused,queue:[{id:'new',status:task},{id:'user-paused',status:'paused'}]},recording_tasks:{tasks:[]}};
+  };
+  const resume={};
+  await pauseForReplacement(api,resume);
+  assert.equal(running,false);assert.equal(paused,true);assert.equal(task,'paused');
+  assert.deepEqual(resume.ids,['new']);
+  await resumeAfterReplacement(api,resume);
+  assert.equal(running,true);assert.equal(paused,false);assert.equal(task,'pending');
+  assert.equal(calls.includes('/api/baidupan/user-paused/retry'),false);
+  assert.ok(calls.indexOf('/api/baidupan/pause')<calls.indexOf('/api/stop'));
+});
 
 test('monitor restoration accepts concurrent auto-start but does not hide real failures', async () => {
   let running = false;

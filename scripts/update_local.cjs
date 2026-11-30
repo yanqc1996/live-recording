@@ -89,6 +89,41 @@ async function restoreMonitoring(api, shouldRun) {
   return state;
 }
 
+async function pauseForReplacement(api, resume, save = () => {}) {
+  const state = await api('/api/state');
+  resume.wasRunning = Boolean(state.status?.running);
+  resume.uploadPaused = Boolean(state.baidupan?.paused);
+  resume.ids = [];
+  resume.started = true;
+  save();
+  await api('/api/baidupan/pause', { paused: true });
+  await api('/api/stop', {});
+  await until(async () => {
+    const current = await api('/api/state');
+    for (const item of current.baidupan?.queue || []) {
+      if (!['pending', 'uploading'].includes(item.status)) continue;
+      if (!resume.ids.includes(item.id)) { resume.ids.push(item.id); save(); }
+      try { await api(`/api/baidupan/${item.id}/pause`, {}); }
+      catch (error) {
+        const latest = await api('/api/state');
+        if ((latest.baidupan?.queue || []).some(task => task.id === item.id && ['pending','uploading'].includes(task.status))) throw error;
+      }
+    }
+    if (current.status?.running || (current.recording_tasks?.tasks || []).some(t => ['pending','running'].includes(t.status))) return false;
+    try { assertIdle(current); return true; } catch { return false; }
+  }, '录像整理或上传暂停尚未完成，未替换应用', 600);
+}
+
+async function resumeAfterReplacement(api, resume) {
+  if (!resume.started) return;
+  const state = await api('/api/state');
+  for (const id of resume.ids) {
+    if ((state.baidupan?.queue || []).some(t => t.id === id && t.status === 'paused')) await api(`/api/baidupan/${id}/retry`, {});
+  }
+  await api('/api/baidupan/pause', { paused: resume.uploadPaused });
+  await restoreMonitoring(api, resume.wasRunning);
+}
+
 async function ready(version, commit) {
   return until(async () => {
     try {
@@ -136,7 +171,7 @@ async function smoke(staged, version, commit, directory) {
 async function main() {
   if (process.platform !== 'darwin') throw new Error('此安装流程仅支持 macOS');
   if (process.argv.includes('--help')) {
-    console.log('npm run desktop:update-local\n测试 → 打包 → 隔离验证 → 空闲时替换 → 后台启动 → 恢复巡检 → 旧包移入废纸篓。\n请先提交并推送代码、手动更新版本号；存在活跃任务时会安全退出，不强制中断。');
+    console.log('npm run desktop:update-local\n打包测试 → 安全停止保存录像并暂停上传 → 静默替换 → 恢复巡检和上传。\n--idle-only 可改为仅空闲时替换；不强杀录制。');
     return;
   }
   const output = path.join(root, 'build/local-update');
@@ -146,6 +181,9 @@ async function main() {
   fs.writeSync(fd, String(process.pid));
   const directory = fs.mkdtempSync(path.join(output, 'run-'));
   let oldApi, wasRunning = false, stopped = false, backup, oldApp, replaced = false;
+  const idleOnly = process.argv.includes('--idle-only');
+  const resume = { started: false, wasRunning: false, uploadPaused: false, ids: [] };
+  const saveResume = () => fs.writeFileSync(path.join(directory, 'resume-state.json'), JSON.stringify(resume), { mode: 0o600 });
   const stage = path.join('/Applications', `.LiveStudio-update-${process.pid}.app`);
   const note = message => console.log(message);
   const step = async (name, command, args) => {
@@ -166,7 +204,7 @@ async function main() {
     if (pending !== '0') throw new Error('请先推送本地提交');
     const version = JSON.parse(fs.readFileSync(path.join(root, 'package.json'))).version;
     const oldPid = await runningPid();
-    if (oldPid) { oldApi = await apiFor(oldPid); assertIdle(await oldApi('/api/state')); }
+    if (oldPid) { oldApi = await apiFor(oldPid); if (idleOnly) assertIdle(await oldApi('/api/state')); }
     await step('01-build', 'npm', ['run', 'desktop:dist']);
     await step('02-python-tests', path.join(root, 'build/desktop-build-venv/bin/python'), ['-m', 'unittest', 'discover', '-s', 'tests']);
     await step('03-node-tests', process.execPath, ['--test', ...fs.readdirSync(path.join(root, 'tests')).filter(n => n.endsWith('.test.cjs')).map(n => `tests/${n}`)]);
@@ -185,9 +223,11 @@ async function main() {
     // Copy first, then pause monitoring only for the short installation window.
     await exec('ditto', [built, stage]);
     if (oldApi) {
-      const state = await oldApi('/api/state'); assertIdle(state);
-      wasRunning = Boolean(state.status?.running);
-      await oldApi('/api/stop', {}); stopped = true;
+      if (idleOnly) assertIdle(await oldApi('/api/state'));
+      stopped = true;
+      note('06-save-recordings-and-pause-uploads');
+      await pauseForReplacement(oldApi, resume, saveResume);
+      wasRunning = resume.wasRunning;
       const last = await oldApi('/api/state'); assertIdle(last);
       if (last.status?.running) throw new Error('巡检未安全停止');
       await exec('osascript', ['-e', 'tell application "Live Studio" to quit']);
@@ -200,6 +240,7 @@ async function main() {
     await launchHidden();
     const current = await ready(version, commit);
     await verifyQuietStartup(version, commit);
+    await resumeAfterReplacement(current.api, resume);
     const verified = await restoreMonitoring(current.api, wasRunning);
     const dist = path.join(root, 'dist');
     for (const name of fs.readdirSync(dist)) {
@@ -212,6 +253,8 @@ async function main() {
   } catch (error) {
     // Never interrupt a new recording merely to roll back a failed validation.
     if (replaced && await runningPid()) {
+      try { await resumeAfterReplacement(await apiFor(await runningPid()), resume); }
+      catch { console.error(`任务恢复未完成，请保留恢复记录：${directory}/resume-state.json`); }
       console.error(`新版进程仍在运行，为保护录制未强制回滚。备份：${backup}`);
     } else if (oldApp && fs.existsSync(oldApp)) {
       if (fs.existsSync(installed)) fs.renameSync(installed, path.join(backup, 'Live Studio-failed.app'));
@@ -219,10 +262,12 @@ async function main() {
       await launchHidden();
       const previousVersion = (await exec('/usr/libexec/PlistBuddy', ['-c', 'Print :CFBundleShortVersionString', path.join(installed, 'Contents/Info.plist')])).stdout.trim();
       const previous = await ready(previousVersion);
+      await resumeAfterReplacement(previous.api, resume);
       await restoreMonitoring(previous.api, wasRunning);
       console.error('已在后台恢复旧版。');
-    } else if (stopped && wasRunning && await runningPid()) {
+    } else if (stopped && await runningPid()) {
       const api = await apiFor(await runningPid());
+      await resumeAfterReplacement(api, resume);
       await restoreMonitoring(api, wasRunning);
     }
     throw error;
@@ -236,4 +281,4 @@ async function main() {
 }
 
 if (require.main === module) main().catch(error => { console.error(error.message); process.exitCode = 1; });
-module.exports = { assertIdle, launchHidden, APP_PROCESS_PATTERN, assertQuietProof, restoreMonitoring };
+module.exports = { assertIdle, launchHidden, APP_PROCESS_PATTERN, assertQuietProof, restoreMonitoring, pauseForReplacement, resumeAfterReplacement };
