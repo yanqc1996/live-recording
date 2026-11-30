@@ -23,6 +23,19 @@ library.anchors[0].recording_sessions=[{id:'session-preview',anchor:anchors[0].n
 let failAction = false;
 const server = http.createServer((req, res) => {
   if (req.url === '/seed') { res.setHeader('Content-Type', 'text/html'); res.end('<!doctype html><title>Offline UI preview</title>'); }
+  else if (req.url === '/api/interaction/start' || req.url === '/api/interaction/stop') {
+    let body = ''; req.on('data', chunk => { body += chunk; }); req.on('end', () => {
+      const payload = JSON.parse(body || '{}');
+      const anchor = state.anchors.find(a=>a.id===payload.anchor_id);
+      state.interaction = req.url.endsWith('/stop') ? {} : {listening:true,listening_anchor_id:anchor?.id,room_url:anchor?.live_url,listening_event_cursor:100};
+      res.setHeader('Content-Type','application/json');res.end(JSON.stringify({interaction:state.interaction}));
+    });
+  }
+  else if (req.url.startsWith('/api/interaction/events')) {
+    const cursor = Number(new URL(req.url,'http://fixture').searchParams.get('cursor'));
+    res.setHeader('Content-Type','application/json');
+    res.end(JSON.stringify({cursor:101,events:state.interaction.listening && cursor<101 ? [{type:'chat',user:{nickname:'测试观众'},content:cursor<100?'旧场消息':'当前场消息'}] : []}));
+  }
   else if (req.method === 'POST' && /^\/api\/anchors\/[^/]+$/.test(req.url)) {
     let body = ''; req.on('data', chunk => { body += chunk; }); req.on('end', () => {
       res.setHeader('Content-Type', 'application/json');
@@ -41,7 +54,7 @@ app.whenReady().then(async () => {
   fs.mkdirSync(output, { recursive: true });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const url = `http://127.0.0.1:${server.address().port}`;
-  const win = new BrowserWindow({ width: 1280, height: 900, show: false, webPreferences: { contextIsolation: true, nodeIntegration: false } });
+  const win = new BrowserWindow({ width: 1280, height: 900, show: false, webPreferences: { preload:path.join(__dirname,'preview_mini_preload.cjs'), contextIsolation: true, nodeIntegration: false } });
   win.on('show', () => errors.push('UI tests must never show a foreground window'));
   // Fixture resets navigate without a real mouse gesture. Chromium suppresses the
   // native beforeunload prompt in that case; explicit in-app guards are tested below.
@@ -153,6 +166,7 @@ app.whenReady().then(async () => {
     if (before!==after || !await win.webContents.executeJavaScript(`document.querySelector('.miniSelectedActions').textContent.includes('hillusion') && Array.from(document.querySelectorAll('.miniAnchorSelect')).at(-1).textContent.includes('叫我小榕')`)) throw new Error('Floating selection moved the list or monitored ordering failed');
     await win.webContents.executeJavaScript(`document.querySelector('.miniAnchorSelect').click()`);
     await settle();
+    await win.webContents.executeJavaScript(`document.querySelector('.miniMore').open=true`);
     failAction = true;
     await win.webContents.executeJavaScript(`Array.from(document.querySelectorAll('.miniSelectedActions button')).find(el=>el.textContent==='检查状态').click()`);
     await new Promise(resolve=>setTimeout(resolve, 2800));
@@ -169,6 +183,18 @@ app.whenReady().then(async () => {
     if (await win.webContents.executeJavaScript(`!!document.querySelector('.miniPanel')`)) throw new Error('Escape did not collapse floating controls');
     await shot('tray-panel', 'record', 336, 540, true, 'dark', {tray:true});
     if (!await win.webContents.executeJavaScript(`document.querySelector('.miniPanel') && document.querySelectorAll('.miniAnchor').length===4 && document.querySelector('.miniLiveCount').textContent==='播2?' && !document.querySelector('.miniPrimary') && !Array.from(document.querySelectorAll('.miniAnchorSelect')).some(el=>el.textContent.includes('叫我小榕'))`)) throw new Error('Menu-bar panel did not expand or exclude unmonitored anchors');
+    if (!await win.webContents.executeJavaScript(`window.liveRecorderDesktop.testAudioCommands().length===0`)) throw new Error('Panel started audio without a click');
+    await win.webContents.executeJavaScript(`document.querySelector('.miniLiveActions button').click()`); await settle();
+    await win.webContents.executeJavaScript(`Array.from(document.querySelectorAll('.miniAnchorSelect')).find(el=>el.textContent.includes('hillusion')).click()`); await settle();
+    if (!await win.webContents.executeJavaScript(`window.liveRecorderDesktop.testAudioCommands().length===1 && document.querySelector('.miniSessionLine').textContent.includes('小婷winko')`)) throw new Error('Selecting another anchor unexpectedly switched audio');
+    await win.webContents.executeJavaScript(`document.querySelectorAll('.miniLiveActions button')[1].click()`); await settle();
+    if (!await win.webContents.executeJavaScript(`document.querySelectorAll('.miniSessionLine')[1].textContent.includes('hillusion') && document.querySelector('.miniChatFeed').textContent.includes('当前场消息') && !document.querySelector('.miniChatFeed').textContent.includes('旧场消息')`)) throw new Error('Listener identity or session cursor is incorrect');
+    await fs.promises.writeFile(path.join(output,'mini-live-session.png'),(await win.webContents.capturePage()).toPNG());
+    await win.webContents.executeJavaScript(`Array.from(document.querySelectorAll('.miniAnchorSelect')).find(el=>el.textContent.includes('许枝')).click()`); await settle();
+    if (!await win.webContents.executeJavaScript(`Array.from(document.querySelectorAll('.miniLiveActions button')).every(el=>el.disabled)`)) throw new Error('Offline/unknown anchor controls must be disabled');
+    await win.webContents.executeJavaScript(`document.querySelector('.miniSessionLine button').click()`); await settle();
+    await win.webContents.executeJavaScript(`document.querySelector('.miniSessionLine button').click()`); await settle();
+    if (state.interaction.listening || !await win.webContents.executeJavaScript(`document.querySelector('.miniSessionLine').textContent.includes('未播放')`)) throw new Error('Independent global stop controls did not stop sessions');
     await shot('favorite-library', 'anchors');
     await win.webContents.executeJavaScript(`Array.from(document.querySelectorAll('.anchorLibraryRow')).find(el=>el.textContent.includes('叫我小榕')).querySelector('[aria-label="特别关注 叫我小榕"]').click()`);
     await settle();

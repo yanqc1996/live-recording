@@ -11,6 +11,7 @@ export function QuickActions({state,refresh,notify,startAudio,clearAudio}:{state
   const [busy,setBusy]=useState(false);
   const [protectedAudio,setProtectedAudio]=useState(false);
   const [status,setStatus]=useState({shortcut:false,audioGuard:false});
+  useEffect(()=>window.liveRecorderDesktop?.onLiveAudioState(value=>{ if(value.status==='playing')setProtectedAudio(false); }),[]);
   useEffect(()=>window.liveRecorderDesktop?.onQuickOpen(()=>setOpen(true)),[]);
   useEffect(()=>{
     const listener=(e:KeyboardEvent)=>{if((e.metaKey||e.ctrlKey)&&e.shiftKey&&e.code==='KeyK'){e.preventDefault();setOpen(true)}};

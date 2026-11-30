@@ -76,6 +76,8 @@ class LazyDouyinInteraction:
                 "anonymous_live_access": self._anonymous_live_access,
                 "public_access": True,
                 "listening": False,
+                "listening_anchor_id": "",
+                "listening_event_cursor": 0,
                 "room_url": "",
                 "can_send": bool(
                     self._cookie

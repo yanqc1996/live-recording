@@ -3,6 +3,7 @@ import { ExternalLink, LoaderCircle, Square, Star, Video, X } from 'lucide-react
 import { api } from './api';
 import type { AppState } from './types';
 import { anchorStatus, isWatchedAnchor, sortedAnchors } from './anchorStatus';
+import { MiniLiveSession } from './MiniLiveSession';
 
 const emptyState: AppState = { anchors: [], settings: {}, status: {}, baidupan: {}, update: {}, interaction: {}, work_pull: {}, recordings: [], recording_groups: [] };
 
@@ -79,18 +80,20 @@ export function MiniControls() {
 
       </div></Fragment>;
     })}{!anchors.length && <div className="miniEmpty">{!ready ? '正在读取主播状态…' : query ? '没有匹配的主播，试试其他名字' : menuPanel ? '暂无监听主播，请在主界面开启自动录制' : '还没有主播，请在主界面添加'}{query && <button onClick={() => setQuery('')}>清空搜索</button>}</div>}</div>
-    <section className="miniSelectedActions" aria-label="所选主播操作"><div className="miniSelectedName" title={selectedAnchor?.name}>当前选择：{selectedAnchor?.name||'请先选择主播'}</div>        {selectedAnchor && selectedInfo && <div className="miniAnchorActions">
+    <section className="miniSelectedActions" aria-label="所选主播操作"><div className="miniSelectedName" title={selectedAnchor?.name}>当前选择：{selectedAnchor?.name||'请先选择主播'}</div>
+    <MiniLiveSession state={state} selected={selectedAnchor} refresh={refresh} report={setError} disconnected={!!connectionError}/>
+    <details className="miniMore"><summary>更多主播与录制操作</summary>{selectedAnchor && selectedInfo && <div className="miniAnchorActions">
           <button disabled={busy || !selectedInfo.url} onClick={() => run(async () => { await window.liveRecorderDesktop?.openExternal(selectedInfo.url); }, '已打开直播间')}>打开直播间</button>
           <button disabled={busy || selectedInfo.recording} onClick={() => run(async () => {
             await api(`/api/anchors/${selectedAnchor.id}/use-recording`, {});
             if (!running) await api('/api/start', { settings: state.settings });
           }, '已加入自动录制；开播后自动录制')}>{selectedInfo.recording ? '正在录制' : '加入自动录制'}</button>
           <button disabled={busy} onClick={() => run(() => api(`/api/anchors/${selectedAnchor.id}/resolve`, {}), '该主播状态已更新')}>检查状态</button>
-        </div>}</section>
-    {(connectionError || error || message) && <div className={`miniMessage ${connectionError || error ? 'failed' : ''}`} role="status">{connectionError || error || message}</div>}
+        </div>}
     <button className={`miniGlobal ${running ? 'stop' : ''}`} disabled={!ready || busy || !!connectionError} onClick={toggle}>
       {busy ? <LoaderCircle className="miniSpin" size={14}/> : running ? <Square size={14}/> : <Video size={14}/>}{running ? '停止全部录制并保存' : '启动自动录制服务'}
     </button>
-    <small>全局操作会影响所有已加入自动录制的主播。</small>
+    <small>全局操作会影响所有已加入自动录制的主播。</small></details></section>
+    {(connectionError || error || message) && <div className={`miniMessage ${connectionError || error ? 'failed' : ''}`} role="status">{connectionError || error || message}</div>}
   </div>}</div>;
 }

@@ -204,3 +204,14 @@
 .miniPanel .miniStar { display: inline-flex; flex-shrink: 0; padding: 4px; background: transparent; color: #9cacc2; }
 .miniPanel .miniStar.starred { color: #f1ce77; }
 .miniSectionTitle { padding: 3px 2px 8px; color: #d4be8c; font-size: 11px; }
+.miniSelectedActions:has(.miniLiveSession) { min-height: 0; }
+.miniLiveSession { margin-top: 7px; }
+.miniLiveActions button { display: inline-flex; align-items: center; gap: 5px; }
+.miniSessionLine { display: flex; align-items: center; gap: 6px; margin-top: 5px; color: #b5c7de; font-size: 10px; }
+.miniSessionLine span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.miniSessionLine button { font-size: 10px; padding: 2px 6px; }
+.miniMore summary, .miniChat summary { cursor: pointer; color: #a9b9ce; font-size: 10px; padding: 6px 0; }
+.miniMore { max-height: 110px; overflow: auto; }
+.miniChatFeed { max-height: 90px; overflow-y: auto; font-size: 11px; color: #b5c7de; overflow-wrap: anywhere; }
+.miniChatFeed > div { padding: 4px 0; }
+.miniChatFeed strong { color: #d5e2f3; margin-right: 5px; font-size: 10px; }

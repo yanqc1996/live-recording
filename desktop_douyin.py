@@ -1401,6 +1401,8 @@ class DouyinInteractionManager:
                 "public_access": True,
                 "listening": bool(self._thread and self._thread.is_alive()),
                 "room_url": self._room_url,
+                "listening_anchor_id": str(self._room_identity.get('id') or ''),
+                "listening_event_cursor": getattr(self, '_listening_event_cursor', 0),
                 "can_send": self.connected and self._auth.security.complete,
                 "audio_playing": bool(self._audio_process and self._audio_process.poll() is None),
                 "gift_messages_seen": sum(count for method, count in methods.items() if "GiftMessage" in method),
@@ -1441,6 +1443,7 @@ class DouyinInteractionManager:
         with self._lock:
             self._room_url = room_url
             self._room_identity = dict(room_identity or {})
+            self._listening_event_cursor = self._offset + len(self._events)
             self._session = DouyinLiveSession(
                 self._room_url, live_auth, self._append, room_identity=self._room_identity
             )

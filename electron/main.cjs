@@ -6,6 +6,7 @@ const { LOGIN_COOKIE_NAMES, parseCookieHeader } = require('./douyin-cookie.cjs')
 const { panelBounds, liveSummary } = require('./tray-panel.cjs');
 const { trayIcon } = require('./tray-icon.cjs');
 const { createQuietStartup } = require('./quiet-startup.cjs');
+const { createLiveAudioController } = require('./live-audio.cjs');
 
 const quietStartup = createQuietStartup(process.argv.includes('--quiet-update'));
 if (process.platform === 'darwin' && process.argv.includes('--quiet-update')) app.setActivationPolicy('accessory');
@@ -19,6 +20,13 @@ app.setName('Live Studio');
 
 let mainWindow = null;
 let miniWindow = null;
+const liveAudio = createLiveAudioController(command => {
+  if (!mainWindow || mainWindow.isDestroyed() || mainWindow.webContents.isLoading()) throw new Error('播放器尚未就绪，请稍后再试');
+  mainWindow.webContents.send('audio:command', command);
+}, state => {
+  for (const window of [mainWindow, miniWindow]) if (window && !window.isDestroyed()) window.webContents.send('audio:state-changed', state);
+  rebuildTrayMenu();
+});
 let miniOpening = false;
 let miniHiddenAt = 0;
 let loginWindow = null;
@@ -491,7 +499,7 @@ function rebuildTrayMenu() {
   const pending = Number(uploads.pending || 0);
   const summary = liveSummary(trayState);
   tray.setToolTip(summary.tooltip);
-  if (process.platform === 'darwin') tray.setTitle(summary.title);
+  if (process.platform === 'darwin') tray.setTitle(`${summary.title}${liveAudio.status().status === 'playing' ? ' ♫' : ''}`);
   const menu = Menu.buildFromTemplate([
     { label: recording ? `● Recording${recordingRooms ? ` · ${recordingRooms} rooms` : ''}` : '○ Recorder idle', enabled: false },
     { label: uploading ? `Cloud upload · ${uploading} files` : pending ? `Upload queue · ${pending} tasks` : 'Upload queue idle', enabled: false },
@@ -907,6 +915,10 @@ app.on('will-quit', () => {
 });
 
 function registerIpc() {
+  ipcMain.handle('audio:control', (event, command) => { validateAppSender(event); return liveAudio.request(command); });
+  ipcMain.handle('audio:state', event => { validateAppSender(event); return liveAudio.status(); });
+  ipcMain.handle('audio:publish-state', (event, state) => { validateMainSender(event); liveAudio.publish(state); });
+  ipcMain.on('audio:command-result', (event, result) => { validateMainSender(event); liveAudio.finish(result); });
   ipcMain.handle('window:open-main', event => {
     validateAppSender(event);
     showMainWindow();
@@ -1022,6 +1034,7 @@ async function createMainWindow() {
     show: false,
     autoHideMenuBar: true,
     webPreferences: {
+      autoplayPolicy: 'no-user-gesture-required',
       preload: path.join(__dirname, 'preload.cjs'),
       nodeIntegration: false,
       contextIsolation: true,

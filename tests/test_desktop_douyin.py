@@ -185,6 +185,18 @@ class DouyinAnonymousAccessTest(unittest.TestCase):
         self.assertEqual("authenticated", auth.access_mode)
 
     @patch("desktop_douyin.threading.Thread")
+    def test_listener_identity_and_event_cursor_exclude_previous_session(self, thread):
+        manager = DouyinInteractionManager()
+        manager._append({'type':'chat','content':'previous session'})
+        status = manager.start_listening('https://live.douyin.com/123', room_identity={'id':'anchor-a'})
+        self.assertEqual(status['listening_anchor_id'], 'anchor-a')
+        messages = manager.events(status['listening_event_cursor'])['events']
+        self.assertFalse(any(event.get('content') == 'previous session' for event in messages))
+        manager._append({'type':'chat','content':'current session'})
+        self.assertTrue(any(event.get('content') == 'current session'
+                            for event in manager.events(status['listening_event_cursor'])['events']))
+
+    @patch("desktop_douyin.threading.Thread")
     def test_live_listener_can_start_anonymously(self, thread):
         manager = DouyinInteractionManager()
 

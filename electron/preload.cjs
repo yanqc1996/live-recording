@@ -8,6 +8,24 @@ contextBridge.exposeInMainWorld('liveRecorderDesktop', {
   setMiniExpanded: expanded => ipcRenderer.invoke('window:mini-expanded', Boolean(expanded)),
   getQuickStatus: () => ipcRenderer.invoke('quick:status'),
   resumeAudio: () => ipcRenderer.invoke('audio:resume'),
+  controlLiveAudio: command => ipcRenderer.invoke('audio:control', command),
+  getLiveAudioState: () => ipcRenderer.invoke('audio:state'),
+  publishLiveAudioState: state => ipcRenderer.invoke('audio:publish-state', state),
+  onLiveAudioState: callback => {
+    const handler = (_event, state) => callback(state);
+    ipcRenderer.on('audio:state-changed', handler);
+    return () => ipcRenderer.removeListener('audio:state-changed', handler);
+  },
+  onLiveAudioCommand: callback => {
+    const handler = (_event, command) => {
+      Promise.resolve().then(() => callback(command)).then(
+        () => ipcRenderer.send('audio:command-result', { id: command.id, ok: true }),
+        error => ipcRenderer.send('audio:command-result', { id: command.id, ok: false, error: error.message })
+      );
+    };
+    ipcRenderer.on('audio:command', handler);
+    return () => ipcRenderer.removeListener('audio:command', handler);
+  },
   onQuickOpen: callback => {
     const handler = () => callback();
     ipcRenderer.on('quick:open', handler);
