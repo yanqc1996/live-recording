@@ -9,6 +9,7 @@ const root = path.resolve(__dirname, '..');
 const installed = '/Applications/Live Studio.app';
 const data = path.join(os.homedir(), 'Library/Application Support/播录助手');
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+const APP_PROCESS_PATTERN = '^/Applications/Live Studio\\.app/Contents/MacOS/Live Studio( |$)';
 
 function assertIdle(state) {
   if (Object.values(state.status?.room_states || {}).some(r => ['recording', 'finalizing', 'live', 'reconnecting'].includes(r.state))) {
@@ -20,7 +21,7 @@ function assertIdle(state) {
 }
 
 async function runningPid() {
-  try { return (await exec('pgrep', ['-f', '^/Applications/Live Studio.app/Contents/MacOS/Live Studio$'])).stdout.trim(); }
+  try { return (await exec('pgrep', ['-f', APP_PROCESS_PATTERN])).stdout.trim(); }
   catch (error) { if (error.code === 1) return ''; throw error; }
 }
 
@@ -200,4 +201,4 @@ async function main() {
 }
 
 if (require.main === module) main().catch(error => { console.error(error.message); process.exitCode = 1; });
-module.exports = { assertIdle, launchHidden };
+module.exports = { assertIdle, launchHidden, APP_PROCESS_PATTERN };

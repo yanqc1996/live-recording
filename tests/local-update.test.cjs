@@ -3,7 +3,14 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
-const { assertIdle, launchHidden } = require('../scripts/update_local.cjs');
+const { assertIdle, launchHidden, APP_PROCESS_PATTERN } = require('../scripts/update_local.cjs');
+
+test('process detection includes hidden startup arguments but not helpers', () => {
+  const pattern = new RegExp(APP_PROCESS_PATTERN);
+  assert.ok(pattern.test('/Applications/Live Studio.app/Contents/MacOS/Live Studio'));
+  assert.ok(pattern.test('/Applications/Live Studio.app/Contents/MacOS/Live Studio --background --quiet-update'));
+  assert.equal(pattern.test('/Applications/Live Studio.app/Contents/Frameworks/Live Studio Helper.app/Contents/MacOS/Live Studio Helper'), false);
+});
 
 test('installer launches without activation, with explicit hidden startup flags', async () => {
   let command;
