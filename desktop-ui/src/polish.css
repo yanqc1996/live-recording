@@ -273,3 +273,5 @@
 .privacyMini { width:336px; max-height:540px; padding:16px 12px; border-radius:16px; background:#11161f; color:#eef3fb; font-size:12px; }
 .privacyMini .anchorSessionActions { font-size:10px; }
 .privacyMini .anchorSessionActions > span { color:#b5c7de; }
+.windowRecordingDisclosure > summary { cursor:pointer; padding:10px 14px; border:1px solid var(--mantine-color-default-border); border-radius:9px; font-size:12px; color:var(--muted); }
+.windowRecordingDisclosure[open] > summary { margin-bottom:10px; }

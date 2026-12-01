@@ -7,6 +7,7 @@ const { panelBounds, liveSummary } = require('./tray-panel.cjs');
 const { trayIcon } = require('./tray-icon.cjs');
 const { createQuietStartup } = require('./quiet-startup.cjs');
 const { createLiveAudioController } = require('./live-audio.cjs');
+const { WindowRecorder } = require('./window-recorder.cjs');
 
 const quietStartup = createQuietStartup(process.argv.includes('--quiet-update'));
 if (process.platform === 'darwin' && process.argv.includes('--quiet-update')) app.setActivationPolicy('accessory');
@@ -20,6 +21,14 @@ app.setName('Live Studio');
 
 let mainWindow = null;
 let miniWindow = null;
+let windowRecorder = null;
+function getWindowRecorder(){
+  if(!windowRecorder)windowRecorder=new WindowRecorder({BrowserWindow,session,
+    root:path.join(app.getPath('userData'),'window-recordings'),
+    ffmpeg:app.isPackaged?path.join(process.resourcesPath,'runtime/bin',process.platform==='win32'?'ffmpeg.exe':'ffmpeg'):path.join(sourceRoot(),'build/desktop-runtime/bin',process.platform==='win32'?'ffmpeg.exe':'ffmpeg'),
+    onChange:()=>{updatePowerBlocker(trayState);rebuildTrayMenu();}});
+  return windowRecorder;
+}
 const liveAudio = createLiveAudioController(command => {
   if (!mainWindow || mainWindow.isDestroyed() || mainWindow.webContents.isLoading()) throw new Error('播放器尚未就绪，请稍后再试');
   mainWindow.webContents.send('audio:command', command);
@@ -115,6 +124,7 @@ function updatePowerBlocker(state) {
   const uploads = state?.baidupan || {};
   const interaction = state?.interaction || {};
   const active = Boolean(
+    windowRecorder?.active ||
     state?.status?.running ||
     interaction.listening ||
     interaction.audio_playing ||
@@ -507,6 +517,7 @@ function rebuildTrayMenu() {
   tray.setToolTip(summary.tooltip);
   if (process.platform === 'darwin') tray.setTitle(`${summary.title}${liveAudio.status().status === 'playing' ? ' ♫' : ''}`);
   const menu = Menu.buildFromTemplate([
+    {label:windowRecorder?.active?'窗口录制 · 实验任务进行中（无音轨）':'窗口录制 · 未启动',enabled:false},
     { label: recording ? `● Recording${recordingRooms ? ` · ${recordingRooms} rooms` : ''}` : '○ Recorder idle', enabled: false },
     { label: uploading ? `Cloud upload · ${uploading} files` : pending ? `Upload queue · ${pending} tasks` : 'Upload queue idle', enabled: false },
     { type: 'separator' },
@@ -923,6 +934,17 @@ app.on('will-quit', () => {
 });
 
 function registerIpc() {
+  ipcMain.handle('window-recording:status',event=>{validateAppSender(event);return getWindowRecorder().status();});
+  ipcMain.handle('window-recording:start',async(event,command)=>{
+    validateMainSender(event);
+    const state=await backendState();
+    const anchor=(state.anchors||[]).find(a=>a.id===command?.anchorId);
+    if(!anchor)throw new Error('主播不存在，请刷新列表');
+    if(!(state.status?.running&&state.status.room_states?.[anchor.id]?.state==='recording')&&!(anchor.last_live_status==='live'&&Date.now()/1000-Number(anchor.last_resolved_at||0)<180))throw new Error('尚未确认主播正在直播，请先刷新开播状态');
+    return getWindowRecorder().start(anchor,command?.minutes);
+  });
+  ipcMain.handle('window-recording:stop',async event=>{validateAppSender(event);return getWindowRecorder().stop();});
+  ipcMain.handle('window-recording:show-file',(event,id)=>{validateMainSender(event);shell.showItemInFolder(getWindowRecorder().fileFor(String(id)));return {ok:true};});
   ipcMain.handle('audio:control', (event, command) => { validateAppSender(event); return liveAudio.request(command); });
   ipcMain.handle('audio:state', event => { validateAppSender(event); return liveAudio.status(); });
   ipcMain.handle('audio:publish-state', (event, state) => { validateMainSender(event); liveAudio.publish(state); });
@@ -1208,6 +1230,9 @@ app.on('before-quit', (event) => {
         return;
       }
     }
+    // Additional window capture never replaces the stream recorder. Finalize
+    // its own file before quitting (including quiet local replacement).
+    if(windowRecorder?.active)await windowRecorder.stop();
     quitting = true;
     if (trayRefreshTimer) clearInterval(trayRefreshTimer);
     if (powerBlockerId != null && powerSaveBlocker.isStarted(powerBlockerId)) powerSaveBlocker.stop(powerBlockerId);

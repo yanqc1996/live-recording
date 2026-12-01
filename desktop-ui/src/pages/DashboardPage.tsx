@@ -7,6 +7,7 @@ import type { Anchor, AppState, LiveAudioState } from '../types';
 import { AnchorSessionActions } from '../AnchorSessionActions';
 import { anchorStatus, monitoredAnchors } from '../anchorStatus';
 import { TodaySummary } from '../TodaySummary';
+import { WindowRecordingPanel } from '../WindowRecordingPanel';
 
 export function DashboardPage({ state, refresh, notify, logs, detailed, setDetailed, clearLogs, openDataBoard, audio, startAudio, stopAudio }: { state: AppState; refresh: () => Promise<void>; notify: (m: string, error?: boolean) => void; logs: string[]; detailed: boolean; setDetailed: (value: boolean) => void; clearLogs: () => void; openDataBoard:()=>void; audio:LiveAudioState;startAudio:(id?:string)=>Promise<void>;stopAudio:()=>Promise<void> }) {
   const [room, setRoom] = useState('');
@@ -89,5 +90,6 @@ export function DashboardPage({ state, refresh, notify, logs, detailed, setDetai
     </div>
     <Drawer opened={logsOpen} onClose={()=>setLogsOpen(false)} position="right" size="lg" title="录制运行事件" overlayProps={{backgroundOpacity:.2,blur:2}}><Group justify="space-between" mb="md"><Text size="sm" c="dimmed">默认只展示开播、录制、完成和异常等关键节点</Text><Group gap="xs"><Button size="xs" variant="light" onClick={() => setDetailed(!detailed)}>{detailed ? '只看关键事件' : '显示全部日志'}</Button><Button size="xs" variant="subtle" onClick={clearLogs}>清空当前显示</Button></Group></Group><div className="eventTimeline">{logs.length ? logs.map((line,index)=>{const event=logEvent(line);return <div className={`logEvent ${event.type}`} key={`${index}-${line}`}><div className="logEventIcon">{event.icon}</div><div className="grow"><Group gap="xs"><Badge size="sm" variant="light" color={event.color}>{event.label}</Badge></Group><Text size="sm" mt={5}>{line}</Text></div></div>}) : <Empty>录制服务产生关键事件后会显示在这里</Empty>}</div></Drawer>
     <Drawer opened={replayOpen} onClose={()=>setReplayOpen(false)} position="right" size="md" title="直播回放补录"><Text size="sm" c="dimmed" mb="md">这里只展示平台明确标记或标题注明为直播回放的内容，下载前需要你确认。</Text>{replayCandidates.length?<div className="list">{replayCandidates.map(candidate=><div className="listRow" key={candidate.id}><div className="grow"><Text fw={700}>{candidate.desc||'直播回放'}</Text><Text size="xs" c="dimmed">{candidate.created_at?new Date(candidate.created_at*1000).toLocaleString():''} · {candidate.reason}</Text></div><Button size="xs" loading={replayBusy===candidate.id} onClick={async()=>{setReplayBusy(candidate.id);try{await api('/api/replays/download',{candidate_id:candidate.id});notify('直播回放已补录到媒体库')}catch(e){notify((e as Error).message,true)}finally{setReplayBusy('')}}}>确认补录</Button></div>)}</div>:<Empty>没有发现公开的直播回放；平台可能尚未生成回放或主播未公开。</Empty>}</Drawer>
+    <div className="wideColumn"><details className="windowRecordingDisclosure"><summary>窗口录制（实验） · 额外采集网页画面，无音轨</summary><WindowRecordingPanel state={state}/></details></div>
   </PageGrid>;
 }
