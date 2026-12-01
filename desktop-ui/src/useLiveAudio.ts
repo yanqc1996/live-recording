@@ -57,6 +57,14 @@ export function useLiveAudio(anchors: Anchor[], selected: string, notify: (messa
     } finally { starting.current = false; }
   }, [clearAudio]);
   useEffect(() => { void window.liveRecorderDesktop?.publishLiveAudioState(session).catch(() => {}); }, [session]);
+  useEffect(()=>window.liveRecorderDesktop?.onAudioRouteChanged?.(()=>{
+    // Owner-level protection remains mounted in privacy mode and on every page.
+    if(typeof document!=='undefined')document.querySelectorAll<HTMLMediaElement>('audio,video').forEach(media=>media.pause());
+    clearAudio();
+    setSession({status:'error',anchorId:'',error:'声音输出发生变化，已停止播放；请手动点击播放。录制继续运行。'});
+    void api('/api/interaction/audio-stop',{}).catch(()=>{});
+    inputs.current.notify('声音输出发生变化，已停止播放；后台录制不受影响');
+  }),[clearAudio]);
   useEffect(() => window.liveRecorderDesktop?.onLiveAudioCommand(async command => {
     if (command.action === 'stop') await stopAudio();
     else if (!await startAudio(command.anchorId)) throw new Error(lastError.current || '音频请求已取消或正在连接，请稍后重试');

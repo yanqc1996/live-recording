@@ -16,6 +16,8 @@ import { QuickActions } from './QuickActions';
 import { useLiveAudio } from './useLiveAudio';
 import { WorkspaceHeader } from './WorkspaceHeader';
 import { SettingsPage } from './pages/SettingsPage';
+import { usePrivacy } from './usePrivacy';
+import { PrivacyView } from './PrivacyView';
 import { enableEnglishInterface, type InterfaceLanguage } from './i18n';
 
 const navigation = [
@@ -41,6 +43,7 @@ const workPageMeta: Record<string, [string, string]> = {
 const emptyState: AppState = { anchors: [], settings: {}, status: {}, storage: {}, baidupan: {}, update: {}, interaction: {}, work_pull: {}, recordings: [], recording_groups: [] };
 
 export function App() {
+  const {privacy,setPrivacy}=usePrivacy();
   const { setColorScheme } = useMantineColorScheme();
   const [state, setState] = useState<AppState>(emptyState); const [ready, setReady] = useState(false); const [page, setPage] = useState(() => { const saved = localStorage.getItem('liveRecorderLastView'); return navigation.some(([key]) => key === saved) ? saved! : 'record'; }); const [sidebar, setSidebar] = useState(true); const [compact, setCompact] = useState(localStorage.getItem('liveRecorderCompactMode') === '1'); const [theme, setThemeState] = useState(localStorage.getItem('liveRecorderTheme') || 'dark'); const [toast, setToast] = useState<{message:string;error:boolean}>();
   const [language, setLanguageState] = useState<InterfaceLanguage>(() => localStorage.getItem('liveRecorderLanguage') === 'en' ? 'en' : 'zh');
@@ -170,6 +173,7 @@ export function App() {
   const postTasks = (state.recording_tasks?.tasks || []) as any[];
   const activePostTasks = postTasks.filter(item=>['pending','running'].includes(item.status));
   const activeTaskCount = (state.status.running ? 1 : 0) + (state.interaction.listening ? 1 : 0) + activeUploads.length + activePostTasks.length + (state.work_pull?.running ? 1 : 0);
+  if(privacy)return <PrivacyView state={state} audio={liveAudioState} onAudio={startAudio} onStopAudio={stopAudio} onExit={()=>setPrivacy(false)}/>;
   if (!ready) return <div className="loading"><Loader /><Text c="dimmed">{connectionError || '正在连接本地服务…'}</Text>{connectionError&&<Button variant="light" onClick={()=>void refresh()}>重新连接</Button>}</div>;
   return <div className={`app ${sidebar ? '' : 'sidebarCollapsed'} ${compact ? 'compact' : ''} ${workMode ? 'globalWorkMode' : ''}`}>
     <aside className="sidebar"><div className="brand"><div className="brandMark"><RadioTower size={22} /></div><div className="brandCopy"><Text fw={850}>{workMode?'Workspace':'播录助手'}</Text><Text size="xs" c="dimmed">{workMode?'local development':'本地直播工作台'}</Text></div></div><nav>{navigation.map(([key,label,Icon])=><button key={key} className={page===key?'active':''} onClick={()=>navigate(key)}><Icon size={19}/><span>{workMode?workNavigation[key]:label}</span></button>)}</nav><Text className="sidebarFoot" size="xs" c="dimmed">{workMode?'LOCAL · MAIN':'所有数据仅保存在本机'}</Text></aside>

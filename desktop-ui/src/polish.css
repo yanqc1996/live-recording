@@ -261,3 +261,15 @@
 .roomStatusList .anchorSessionActions .sessionActive { color:var(--mantine-color-blue-text); }
 .miniShell.expanded .miniLiveSession > small { display:block; font-size:9px; margin-top:5px; }
 .miniShell.expanded .miniPanel > .miniMessage { max-height:30px; flex:0 0 auto; }
+.privacyView { height:100dvh; display:flex; flex-direction:column; gap:14px; padding:24px; background:var(--bg,#11161f); color:var(--text,#eef3fb); overflow:hidden; }
+.privacyView header { display:flex; justify-content:space-between; align-items:center; gap:10px; }
+.privacyView header small { display:block; margin-top:5px; }
+.privacyView small { font-size:11px; opacity:.75; }
+.privacyView button { padding:8px; border:1px solid #52627b; border-radius:7px; background:#263348; color:#eef3fb; cursor:pointer; }
+.privacyView button:disabled { opacity:.4; cursor:default; }
+.privacyRows { min-height:0; overflow:auto; flex:1; }
+.privacyRows > section { padding:12px 0; border-bottom:1px solid #52627b; }
+.privacyView footer { display:flex; gap:8px; flex-wrap:wrap; }
+.privacyMini { width:336px; max-height:540px; padding:16px 12px; border-radius:16px; background:#11161f; color:#eef3fb; font-size:12px; }
+.privacyMini .anchorSessionActions { font-size:10px; }
+.privacyMini .anchorSessionActions > span { color:#b5c7de; }

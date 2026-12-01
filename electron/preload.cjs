@@ -7,6 +7,7 @@ contextBridge.exposeInMainWorld('liveRecorderDesktop', {
   closeMiniControls: () => ipcRenderer.invoke('window:close-mini'),
   setMiniExpanded: expanded => ipcRenderer.invoke('window:mini-expanded', Boolean(expanded)),
   getQuickStatus: () => ipcRenderer.invoke('quick:status'),
+  setPrivacyDisplay: enabled => ipcRenderer.invoke('privacy:set', Boolean(enabled)),
   resumeAudio: () => ipcRenderer.invoke('audio:resume'),
   controlLiveAudio: command => ipcRenderer.invoke('audio:control', command),
   getLiveAudioState: () => ipcRenderer.invoke('audio:state'),

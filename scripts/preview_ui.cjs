@@ -100,6 +100,17 @@ app.whenReady().then(async () => {
   let failed = false;
   try {
     await shot('dashboard', 'record');
+    await win.webContents.executeJavaScript(`Array.from(document.querySelectorAll('button')).find(button=>button.textContent==='隐私展示').click()`);
+    await settle();
+    if(!await win.webContents.executeJavaScript(`!!document.querySelector('.privacyView') && !document.querySelector('.workspace') && !document.body.textContent.includes('小婷winko') && !document.body.textContent.includes('hillusion') && !Array.from(document.querySelectorAll('[title],[aria-label],input')).some(el=>(el.title||el.getAttribute('aria-label')||el.value||'').includes('小婷winko'))`))throw new Error('Privacy display leaked identity or left normal pages mounted');
+    await fs.promises.writeFile(path.join(output,'privacy-workspace.png'),(await win.webContents.capturePage()).toPNG());
+    const privacyPanel=new BrowserWindow({width:336,height:540,show:false,webPreferences:{preload:path.join(__dirname,'preview_mini_preload.cjs'),contextIsolation:true,nodeIntegration:false}});
+    privacyPanel.on('show',()=>errors.push('Privacy tests must not show a window'));
+    await privacyPanel.loadURL(url+'/?mini=1&tray=1');await settle();
+    if(!await privacyPanel.webContents.executeJavaScript(`!!document.querySelector('.privacyMini')&&!document.body.textContent.includes('小婷winko')&&!document.body.textContent.includes('hillusion')`))throw new Error('Privacy did not apply to newly created menu panel');
+    await privacyPanel.webContents.executeJavaScript(`Array.from(document.querySelectorAll('button')).find(button=>button.textContent==='恢复展示').click()`);await settle();
+    if(!await win.webContents.executeJavaScript(`!!document.querySelector('.workspace')&&localStorage.getItem('liveRecorderPrivacy')==='0'`))throw new Error('Privacy toggle did not sync across windows');
+    privacyPanel.destroy();
     if (!await win.webContents.executeJavaScript(`document.querySelectorAll('.roomStatusList .roomCard').length===4 && !document.querySelector('.roomStatusList').textContent.includes('叫我小榕')`)) throw new Error('Dashboard includes an unmonitored anchor');
     for (const width of [1280,390]) {
       await shot(`data-board-${width}`, 'data', width);

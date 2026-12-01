@@ -131,12 +131,18 @@ function updatePowerBlocker(state) {
 }
 
 function showSystemNotification(title, body) {
+  if (privateDisplayEnabled()) return;
   if (!Notification.isSupported()) return;
   const notification = new Notification({ title, body, silent: false });
   activeNotifications.add(notification);
   notification.on('click', showMainWindow);
   notification.on('close', () => activeNotifications.delete(notification));
   notification.show();
+}
+
+function privateDisplayEnabled() {
+  try { return JSON.parse(fs.readFileSync(path.join(app.getPath('userData'), 'privacy-display.json'), 'utf8')).enabled === true; }
+  catch { return false; }
 }
 
 function processStateNotifications(state) {
@@ -888,15 +894,16 @@ async function importDouyinCookie(rawCookie) {
 
 let audioRouteMonitor = null;
 let audioGuardReady = false;
+let audioProtected = false;
 function startAudioRouteMonitor() {
   if (process.platform !== 'darwin') return;
   const executable = require('node:path').join(__dirname.replace('app.asar', 'app.asar.unpacked'), 'audio-route-monitor');
   audioRouteMonitor = spawn(executable, [], { stdio: ['ignore', 'pipe', 'ignore'] });
   let pending = '';
   const protect = () => {
-    if (!mainWindow || mainWindow.isDestroyed()) return;
-    mainWindow.webContents.setAudioMuted(true);
-    mainWindow.webContents.send('audio:route-changed');
+    audioProtected = true;
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.setAudioMuted(true);
+    for(const window of [mainWindow,miniWindow]) if(window&&!window.isDestroyed()) window.webContents.send('audio:route-changed');
   };
   audioRouteMonitor.stdout.on('data', chunk => {
     pending += chunk.toString();
@@ -904,6 +911,7 @@ function startAudioRouteMonitor() {
     for (const line of lines) {
       if (line === 'ready') audioGuardReady = true;
       if (line === 'changed') protect();
+      if (line === 'unavailable') { audioGuardReady = false; protect(); }
     }
   });
   audioRouteMonitor.on('error', () => { audioGuardReady = false; protect(); });
@@ -943,11 +951,21 @@ function registerIpc() {
     return { ok: true };
   });
   ipcMain.handle('quick:status', event => {
-    validateMainSender(event);
-    return { shortcut: globalShortcut.isRegistered('CommandOrControl+Shift+K'), audioGuard: audioGuardReady };
+    validateAppSender(event);
+    return { shortcut: globalShortcut.isRegistered('CommandOrControl+Shift+K'), audioGuard: audioGuardReady, audioProtected };
+  });
+  ipcMain.handle('privacy:set', (event, enabled) => {
+    validateAppSender(event);
+    const file=path.join(app.getPath('userData'),'privacy-display.json');
+    fs.writeFileSync(file+'.tmp',JSON.stringify({enabled:enabled===true}));
+    fs.renameSync(file+'.tmp',file);
+    if(enabled===true){for(const notification of activeNotifications)notification.close();activeNotifications.clear();}
+    return {enabled:enabled===true};
   });
   ipcMain.handle('audio:resume', event => {
     validateMainSender(event);
+    if(process.platform==='darwin'&&!audioGuardReady)throw new Error('声音输出保护未就绪，暂不允许播放，请稍后重试');
+    audioProtected = false;
     mainWindow.webContents.setAudioMuted(false);
   });
   ipcMain.handle('background:get-settings', (event) => {

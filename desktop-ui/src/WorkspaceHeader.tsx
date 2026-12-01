@@ -1,6 +1,8 @@
 import { ActionIcon, Badge, Button, Group, Menu, Text, Tooltip } from '@mantine/core';
 import { Activity, BriefcaseBusiness, Bug, Headphones, Menu as MenuIcon, MoreHorizontal, PanelLeftClose, Radio, Square, Video } from 'lucide-react';
 import { useState } from 'react';
+import { usePrivacy } from './usePrivacy';
+import { AudioSafetyIndicator } from './AudioSafetyIndicator';
 
 type Props = {
   title: string; subtitle: string; sidebar: boolean; toggleSidebar: () => void;
@@ -13,6 +15,7 @@ type Props = {
 };
 
 export function WorkspaceHeader(props: Props) {
+  const {setPrivacy}=usePrivacy();
   const [pending, setPending] = useState('');
   const perform = async (key: string, action: () => Promise<void>) => {
     if (pending) return;
@@ -25,6 +28,8 @@ export function WorkspaceHeader(props: Props) {
       <div className="workspaceTitle"><Text fw={750} size="lg">{props.workMode ? `${props.title}.tsx` : props.title}</Text><Text size="xs" c="dimmed">{props.subtitle}</Text><div className="workspaceContext"><span title={props.selectedName}>当前选择：<strong>{props.selectedName || '未选择主播'}</strong></span>{props.audioPlaying&&<span title={props.playingName}>声音：{props.playingName||'正在播放'}</span>}{props.listening&&<span title={props.listeningName}>监听：{props.listeningName||'已连接'}</span>}</div></div>
     </Group>
     <Group className="workspaceActions" gap="xs">
+      <AudioSafetyIndicator/>
+      <Button size="xs" variant="default" onClick={()=>setPrivacy(true)}>隐私展示</Button>
       <Badge variant="dot" color={props.running ? 'green' : 'gray'} className="headerService">{props.running ? '录制服务运行中' : '录制服务未启动'}</Badge>
       <Tooltip label={props.running ? '停止所有主播的录制，并保存文件' : '监控所有已加入自动录制的主播'}><Button size="xs" variant={props.running ? 'light' : 'filled'} color={props.running ? 'red' : 'blue'} leftSection={props.running ? <Square size={14}/> : <Video size={14}/>} loading={pending === 'record'} disabled={!!pending && pending !== 'record'} onClick={() => void perform('record', props.onRecord)}>{props.running ? '停止全部' : '启动录制'}</Button></Tooltip>
       <Tooltip label={props.selectedName ? `当前主播：${props.selectedName}` : '请先在主播库选择主播'}><Button size="xs" variant="light" leftSection={props.listening ? <Square size={14}/> : <Radio size={14}/>} loading={pending === 'listen'} disabled={!!pending && pending !== 'listen' || !props.selectedName && !props.listening} onClick={() => void perform('listen', props.onListen)}>{props.listening ? '停止监听' : '监听弹幕'}</Button></Tooltip>

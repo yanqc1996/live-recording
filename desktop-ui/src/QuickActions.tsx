@@ -22,11 +22,7 @@ export function QuickActions({state,refresh,notify,startAudio,clearAudio}:{state
     if(open)window.liveRecorderDesktop?.getQuickStatus().then(setStatus).catch(()=>{});
   },[open]);
   useEffect(()=>window.liveRecorderDesktop?.onAudioRouteChanged(()=>{
-    document.querySelectorAll<HTMLMediaElement>('audio,video').forEach(media=>media.pause());
-    clearAudio();
     setProtectedAudio(true);
-    void api('/api/interaction/audio-stop',{}).catch(()=>{});
-    notify('声音输出发生变化，已静音并暂停播放；后台录制不受影响');
   }),[clearAudio,notify]);
   const run=async(action:()=>Promise<unknown>)=>{
     setBusy(true);try{await action();await refresh()}catch(e){notify((e as Error).message,true)}finally{setBusy(false)}

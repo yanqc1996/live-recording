@@ -12,7 +12,8 @@ export type DesktopBridge = {
   openMiniControls(): Promise<void>;
   closeMiniControls(): Promise<void>;
   setMiniExpanded(expanded: boolean): Promise<void>;
-  getQuickStatus(): Promise<{shortcut:boolean;audioGuard:boolean}>;
+  getQuickStatus(): Promise<{shortcut:boolean;audioGuard:boolean;audioProtected?:boolean}>;
+  setPrivacyDisplay(enabled:boolean):Promise<{enabled:boolean}>;
   resumeAudio(): Promise<void>;
   onQuickOpen(callback:()=>void):()=>void;
   onAudioRouteChanged(callback:()=>void):()=>void;

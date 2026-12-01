@@ -8,6 +8,8 @@ if (new URLSearchParams(location.search).get('mini') === '1') {
     platform: 'darwin',
     setMiniExpanded: async () => {}, closeMiniControls: async () => {}, openMainWindow: async () => {}, openExternal: async () => {},
     getLiveAudioState: async () => state,
+    getQuickStatus: async()=>({shortcut:false,audioGuard:true,audioProtected:false}),
+    onAudioRouteChanged:()=>()=>{},setPrivacyDisplay:async enabled=>({enabled}),
     onLiveAudioState: callback => { subscribers.add(callback); return () => subscribers.delete(callback); },
     controlLiveAudio: async command => {
       commands.push(command);

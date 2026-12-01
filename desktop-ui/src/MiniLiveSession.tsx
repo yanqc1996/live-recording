@@ -3,6 +3,7 @@ import { Headphones, Radio } from 'lucide-react';
 import { api } from './api';
 import { anchorLiveUrl } from './components';
 import type { AppState, LiveAudioState } from './types';
+import { AudioSafetyIndicator } from './AudioSafetyIndicator';
 
 export function MiniLiveSession({state, audio, pending, act}: {
   state: AppState; audio:LiveAudioState;pending:boolean;
@@ -42,5 +43,6 @@ export function MiniLiveSession({state, audio, pending, act}: {
     {audio.status==='error' && <div className="miniMessage failed">{audio.error}</div>}
     <details className="miniChat" open={chatOpen} onToggle={event => {setChatOpen(event.currentTarget.open);if(event.currentTarget.open){const more=event.currentTarget.closest('.miniSelectedActions')?.querySelector('details.miniMore') as HTMLDetailsElement|null;if(more)more.open=false;}}}><summary>最近弹幕{listening ? ' · 监听中' : ''}</summary><div className="miniChatFeed">{chatError ? <div className="miniMessage failed">{chatError}</div> : !listening ? '手动开启监听后显示消息' : events.length ? events.map((event,index)=><div key={index}><strong>{event.user?.nickname || (event.type==='error'?'异常':'系统')}</strong><span>{event.content || event.message}</span></div>) : '等待新消息…'}</div></details>
     <small>收起继续运行 · 只有点击播放才出声</small>
+    <AudioSafetyIndicator/>
   </section>;
 }

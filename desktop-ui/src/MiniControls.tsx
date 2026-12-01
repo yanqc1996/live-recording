@@ -7,10 +7,13 @@ import { MiniLiveSession } from './MiniLiveSession';
 import { useMiniAudio } from './useMiniAudio';
 import { AnchorSessionActions } from './AnchorSessionActions';
 import { anchorLiveUrl } from './components';
+import { usePrivacy } from './usePrivacy';
+import { PrivacyView } from './PrivacyView';
 
 const emptyState: AppState = { anchors: [], settings: {}, status: {}, baidupan: {}, update: {}, interaction: {}, work_pull: {}, recordings: [], recording_groups: [] };
 
 export function MiniControls() {
+  const {privacy,setPrivacy}=usePrivacy();
   const menuPanel = new URLSearchParams(location.search).get('tray') === '1';
   const [state, setState] = useState<AppState>(emptyState);
   const [ready, setReady] = useState(false);
@@ -76,6 +79,7 @@ export function MiniControls() {
   };
   const selectedAnchor = state.anchors.find(anchor=>anchor.id===selected && (!menuPanel || isWatchedAnchor(anchor)));
   const selectedInfo = selectedAnchor ? anchorStatus(selectedAnchor,state) : undefined;
+  if(privacy)return <PrivacyView mini state={state} audio={audio} onExit={()=>setPrivacy(false)} onAudio={id=>window.liveRecorderDesktop?.controlLiveAudio({action:'start',anchorId:id})||Promise.reject(new Error('Unavailable'))} onStopAudio={()=>window.liveRecorderDesktop?.controlLiveAudio({action:'stop'})||Promise.reject(new Error('Unavailable'))}/>;
   return <div className={`miniShell ${menuPanel ? 'menuPanel' : ''} ${expanded ? 'expanded' : ''}`} onKeyDown={event => { if (event.key === 'Escape') { if (menuPanel) void window.liveRecorderDesktop?.closeMiniControls(); else if (expanded) void expand(); } }}><div className={`miniBar ${recording ? 'recording' : running ? 'running' : ''}`} title={connectionError || error || status}>
     <div className="miniDrag"><span className="miniDot"/><div className="miniStatus"><strong>{status}</strong><span>{ready ? (menuPanel ? '点击外部即可收起' : running ? '自动录制服务运行中' : '展开选择主播与录制') : '正在连接…'}</span></div></div>
     {menuPanel ? <span className="miniLiveCount" title="★ 为特别关注开播人数；? 表示部分状态待确认">{connectionError || !ready ? '状态未知' : `${favorites.length ? `★${countLabel(favorites)} · ` : ''}播${liveCount}`}</span> : <button className="miniPrimary" onClick={expand} aria-expanded={expanded} title="选择主播，查看开播状态">开播 {liveCount} {expanded ? '▴' : '▾'}</button>}
@@ -97,7 +101,7 @@ export function MiniControls() {
     })}{!anchors.length && <div className="miniEmpty">{!ready ? '正在读取主播状态…' : query ? '没有匹配的主播，试试其他名字' : menuPanel ? '暂无监听主播，请在主界面开启自动录制' : '还没有主播，请在主界面添加'}{query && <button onClick={() => setQuery('')}>清空搜索</button>}</div>}</div>
     <section className="miniSelectedActions" aria-label="所选主播操作"><div className="miniSelectedName" title={selectedAnchor?.name}>当前选择：{selectedAnchor?.name||'请先选择主播'}</div>
     <MiniLiveSession state={state} audio={audio} pending={sessionPending} act={sessionAct}/>
-    <details className="miniMore" onToggle={event=>{if(event.currentTarget.open){const chat=event.currentTarget.parentElement?.querySelector('details.miniChat') as HTMLDetailsElement|null;if(chat)chat.open=false;}}}><summary>更多主播与录制操作</summary><div className="miniMoreContent">{selectedAnchor && selectedInfo && <div className="miniAnchorActions">
+    <details className="miniMore" onToggle={event=>{if(event.currentTarget.open){const chat=event.currentTarget.parentElement?.querySelector('details.miniChat') as HTMLDetailsElement|null;if(chat)chat.open=false;}}}><summary>更多主播与录制操作</summary><div className="miniMoreContent"><button onClick={()=>setPrivacy(true)}>开启隐私展示</button>{selectedAnchor && selectedInfo && <div className="miniAnchorActions">
           <button disabled={busy || !selectedInfo.url} onClick={() => run(async () => { await window.liveRecorderDesktop?.openExternal(selectedInfo.url); }, '已打开直播间')}>打开直播间</button>
           <button disabled={busy || selectedInfo.recording} onClick={() => run(async () => {
             await api(`/api/anchors/${selectedAnchor.id}/use-recording`, {});
