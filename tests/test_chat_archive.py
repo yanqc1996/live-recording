@@ -133,6 +133,18 @@ class ChatArchiveTests(unittest.TestCase):
         self.assertEqual(self.archive.sessions()['sessions'][0]['state'],'completed')
         self.assertEqual(self.archive.sessions()['sessions'][0]['recording_file'],'one.mp4')
 
+    def test_unmatched_recording_name_reports_archive_was_not_started(self):
+        state=AppState.__new__(AppState)
+        state.anchors=Mock()
+        state.anchors.find_id_by_name.return_value=None
+        state.recorder=Mock()
+        state._gift_monitor_lock=threading.RLock()
+
+        state._start_gift_monitor('旧昵称')
+
+        state.recorder._append_log.assert_called_once()
+        self.assertIn('弹幕归档未启动',state.recorder._append_log.call_args.args[0])
+
     def test_authenticated_archive_api_lists_and_searches_persisted_sessions(self):
         identity=self.archive.begin(self.anchor,'recording')
         self.archive.record(identity,self.event('API 搜索内容'))

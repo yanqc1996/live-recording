@@ -104,7 +104,11 @@ class AnchorStore:
         key = _normalized_anchor_name(name)
         if not key:
             return None
-        matches = [str(item.get("id") or "") for item in self.list() if _normalized_anchor_name(item.get("name", "")) == key]
+        matches = []
+        for item in self.list():
+            names = self._aliases_for(item)["names"]
+            if any(_normalized_anchor_name(candidate) == key for candidate in names):
+                matches.append(str(item.get("id") or ""))
         matches = [value for value in matches if value]
         return matches[0] if len(matches) == 1 else None
 

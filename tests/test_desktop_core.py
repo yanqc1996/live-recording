@@ -35,6 +35,24 @@ class AnchorStoreTest(unittest.TestCase):
 
             self.assertEqual(anchor["id"], store.find_id_by_name("在下旺旺雪饼"))
 
+    def test_historical_display_name_resolves_to_canonical_id(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = AnchorStore(Path(directory) / "anchors.json")
+            anchor = store.add("好女孩没市场我恨我纯情🍰", "https://www.douyin.com/user/current")
+            store.update(anchor["id"], {"name": "你喜欢我吗"})
+
+            self.assertEqual(anchor["id"], store.find_id_by_name("好女孩没市场我恨我纯情"))
+
+    def test_ambiguous_historical_display_name_is_not_guessed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = AnchorStore(Path(directory) / "anchors.json")
+            first = store.add("曾用名", "https://www.douyin.com/user/first")
+            store.update(first["id"], {"name": "主播甲"})
+            second = store.add("曾用名", "https://www.douyin.com/user/second")
+            store.update(second["id"], {"name": "主播乙"})
+
+            self.assertIsNone(store.find_id_by_name("曾用名"))
+
     def test_optional_live_url_is_normalized_and_saved(self):
         with tempfile.TemporaryDirectory() as directory:
             store = AnchorStore(Path(directory) / "anchors.json")

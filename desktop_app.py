@@ -387,6 +387,10 @@ class AppState:
             return
         anchor_id = self.anchors.find_id_by_name(record_name)
         if not anchor_id:
+            self.recorder._append_log(
+                f"桌面控制台：{record_name} 礼物统计与本地弹幕归档未启动："
+                "录像昵称无法唯一匹配主播资料，请检查主播历史昵称或同名记录"
+            )
             return
         try:
             anchor = self.anchors.get(anchor_id)
