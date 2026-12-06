@@ -179,16 +179,24 @@ class AppState:
             self.gifts.record(event)
         finally:
             anchor = getattr(self, '_manual_chat_anchor', None)
-            if anchor:
-                identity = self._chat_call('begin', anchor, 'manual')
-                if identity:
-                    self._chat_call('record', identity, event)
+            if not anchor:
+                return
+            disconnected = (
+                event.get('type') == 'system'
+                and event.get('message') == '弹幕监听已断开，请重新连接'
+            )
+            if disconnected:
+                self._end_manual_chat('interrupted')
+                return
+            identity = self._chat_call('begin', anchor, 'manual')
+            if identity:
+                self._chat_call('record', identity, event)
 
-    def _end_manual_chat(self) -> None:
+    def _end_manual_chat(self, state: str = 'completed') -> None:
         anchor = getattr(self, '_manual_chat_anchor', None)
         self._manual_chat_anchor = None
         if anchor:
-            self._chat_call('end', anchor['id'], 'manual')
+            self._chat_call('end', anchor['id'], 'manual', state)
 
     def anchor_live_url(self, anchor_id: str) -> str:
         anchor = self.anchors.get(anchor_id)

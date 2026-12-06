@@ -109,6 +109,40 @@ class ChatArchiveTests(unittest.TestCase):
         self.assertEqual(state.gifts.record.call_count,2)
         self.assertEqual(state.recorder._append_log.call_count,1)
 
+    def test_manual_archive_is_interrupted_when_listener_disconnects(self):
+        state=AppState.__new__(AppState)
+        state.chat_archive=self.archive
+        state.gifts=Mock()
+        state.recorder=Mock()
+        state._manual_chat_anchor=self.anchor
+
+        state._on_interaction_event({
+            'type':'error',
+            'message':'弹幕连接发生网络错误，请检查网络后重试。',
+        })
+        identity=self.archive.sessions()['sessions'][0]['id']
+        state._on_interaction_event({
+            'type':'system',
+            'message':'弹幕监听已断开，请重新连接',
+        })
+
+        session=self.archive.messages(identity)['session']
+        self.assertEqual(session['state'],'interrupted')
+        self.assertEqual(session['last_error'],'弹幕连接发生网络错误，请检查网络后重试。')
+        self.assertIsNone(state._manual_chat_anchor)
+
+    def test_nonterminal_system_event_keeps_manual_archive_active(self):
+        state=AppState.__new__(AppState)
+        state.chat_archive=self.archive
+        state.gifts=Mock()
+        state.recorder=Mock()
+        state._manual_chat_anchor=self.anchor
+
+        state._on_interaction_event({'type':'system','message':'正在连接直播间弹幕…'})
+
+        self.assertEqual(self.archive.sessions()['sessions'][0]['state'],'recording')
+        self.assertEqual(state._manual_chat_anchor,self.anchor)
+
     def test_recording_monitor_and_manual_listener_archive_same_message_once(self):
         state=AppState.__new__(AppState)
         state.chat_archive=self.archive
