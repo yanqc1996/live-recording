@@ -241,6 +241,8 @@ class AppStateRecordingUploadTest(unittest.TestCase):
 
     def test_concurrent_recordings_keep_separate_upload_candidates(self):
         state = AppState.__new__(AppState)
+        state.anchors = Mock()
+        state.anchors.find_id_by_name.side_effect = {"主播甲": "a", "主播乙": "b"}.get
         state._recording_candidates = {}
         state.uploads = _Uploads()
         state.settings = _Settings()
