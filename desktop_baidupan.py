@@ -658,6 +658,27 @@ class BaiduPanUploadManager:
         self._ensure_worker()
         return item
 
+    def retry_failed_due(self) -> None:
+        """Requeue exhausted transfers with persistent, capped backoff."""
+        config = self.load_config()
+        if not config["enabled"] or config["paused"]:
+            return
+        now = time.time()
+        with self._lock:
+            queue = self._load_queue()
+            changed = False
+            for item in queue:
+                if item.get("status") != "failed":
+                    continue
+                attempts = max(1, int(item.get("attempts") or 0))
+                delay = min(3600, 60 * 2 ** min(attempts - 1, 6))
+                if now >= int(item.get("updated_at") or 0) + delay:
+                    item.update(status="pending", updated_at=int(now))
+                    changed = True
+            if changed:
+                self._save_queue(queue)
+        self._ensure_worker()
+
     def pause_item(self, item_id: str) -> dict:
         with self._lock:
             queue = self._load_queue()
