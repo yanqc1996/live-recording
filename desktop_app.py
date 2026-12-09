@@ -154,7 +154,9 @@ class AppState:
         self._replay_candidates: dict[str, dict] = {}
         self._gift_monitors: dict[str, object] = {}
         self._gift_monitor_lock = threading.RLock()
-        self.uploads = BaiduPanUploadManager(PROJECT_ROOT, BUNDLE_ROOT)
+        self.uploads = BaiduPanUploadManager(
+            PROJECT_ROOT, BUNDLE_ROOT, resolve_anchor_id=self.anchors.find_id_by_name,
+        )
         self.recording_tasks = RecordingTaskQueue(
             PROJECT_ROOT / 'config' / 'recording_tasks.json', self._process_recording_task)
 
@@ -332,6 +334,7 @@ class AppState:
             record_name = normalize_recorder_anchor_name(candidate_match.group("name"))
             self._recording_candidates[record_name] = {
                 "record_name": record_name,
+                "anchor_id": self.anchors.find_id_by_name(record_name),
                 "save_file_path": candidate_match.group("path").strip(),
                 "created_at": time.time(),
                 "settings": dict(self.settings.load()),
@@ -384,6 +387,7 @@ class AppState:
                     split_video_by_time=False,
                     converts_to_mp4=bool(settings.get("convert_to_mp4")),
                     source="recording",
+                    anchor_id=candidate.get("anchor_id"),
                 )
             self.recorder._append_log(f"桌面控制台：本地录像整理完成：{candidate.get('save_file_path')}")
         except Exception as exc:
@@ -483,6 +487,7 @@ class AppState:
                         str(merged.get("path") or ""),
                         [str(item.get("path") or "") for item in group.get("segments") or []],
                         record_name=record_name,
+                        anchor_id=candidate.get("anchor_id"),
                     )
                 self._recordings.invalidate()
                 self.recorder._append_log(f"桌面控制台：分段本地合并完成{'，已加入上传队列' if auto_upload else ''}：{merged.get('path')}")
@@ -497,6 +502,7 @@ class AppState:
                     str(candidate_path), record_name=record_name,
                     save_type=str(settings.get("format") or ""), split_video_by_time=True,
                     converts_to_mp4=bool(settings.get("convert_to_mp4")), source="recording",
+                    anchor_id=candidate.get("anchor_id"),
                 )
             self._recordings.invalidate()
             self.recorder._append_log(f"桌面控制台：本地录像整理完成，无需合并：{candidate_path.name}")

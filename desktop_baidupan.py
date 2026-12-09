@@ -70,10 +70,12 @@ class BaiduPanUploadManager:
         project_root: Path,
         bundle_root: Path,
         on_log: Callable[[str], None] | None = None,
+        resolve_anchor_id: Callable[[str], str | None] | None = None,
     ):
         self.project_root = project_root
         self.bundle_root = bundle_root
         self.on_log = on_log
+        self.resolve_anchor_id = resolve_anchor_id
         self.config_path = project_root / "config" / "baidupan_upload.json"
         self.queue_path = project_root / "config" / "baidupan_queue.json"
         self.history_path = project_root / "config" / "baidupan_history.json"
@@ -539,6 +541,7 @@ class BaiduPanUploadManager:
         converts_to_mp4: bool = False,
         source: str = "auto",
         cleanup_paths: list[str] | None = None,
+        anchor_id: str | None = None,
     ) -> dict:
         path = Path(str(save_file_path or "").strip()).expanduser()
         if not str(path):
@@ -548,8 +551,15 @@ class BaiduPanUploadManager:
             raise ValueError("只支持上传录制视频或音频文件")
         config = self.load_config()
         remote_dir = config["remote_dir"]
-        if config.get("group_by_anchor") and record_name:
-            remote_dir = f"{remote_dir.rstrip('/')}/{_safe_remote_part(record_name)}"
+        if config.get("group_by_anchor"):
+            if not anchor_id and record_name and self.resolve_anchor_id:
+                anchor_id = self.resolve_anchor_id(record_name)
+            if anchor_id:
+                folder = f"anchor-{_safe_remote_part(anchor_id)}"
+            else:
+                folder = _safe_remote_part(record_name) if record_name else ""
+            if folder:
+                remote_dir = f"{remote_dir.rstrip('/')}/{folder}"
         item = {
             "id": uuid.uuid4().hex,
             "created_at": int(time.time()),
@@ -590,7 +600,9 @@ class BaiduPanUploadManager:
         self._ensure_worker()
         return item
 
-    def replace_segments_with_merged(self, merged_file: str, segments: list[str], record_name: str = "") -> dict:
+    def replace_segments_with_merged(
+        self, merged_file: str, segments: list[str], record_name: str = "", anchor_id: str | None = None,
+    ) -> dict:
         """Archive source segments and make the merged file the only upload candidate."""
         merged = str(Path(merged_file))
         segment_paths = {str(Path(value)) for value in segments if value and str(Path(value)) != merged}
@@ -610,7 +622,7 @@ class BaiduPanUploadManager:
             return {"item": None, "archived": len(segment_paths)}
         item = self.enqueue_recording(
             merged, record_name=record_name, save_type=Path(merged).suffix.lstrip(".").upper(),
-            source="merged", cleanup_paths=sorted(segment_paths),
+            source="merged", cleanup_paths=sorted(segment_paths), anchor_id=anchor_id,
         )
         return {"item": item, "archived": len(segment_paths)}
 

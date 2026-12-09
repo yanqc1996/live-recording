@@ -10,6 +10,19 @@ from desktop_baidupan import BaiduPanUploadManager
 
 
 class BaiduPanUploadManagerTest(unittest.TestCase):
+    def test_anchor_rename_keeps_the_same_archive_directory(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            identities = {"旧昵称": "first-id", "新昵称": "first-id", "另一位": "second-id"}
+            manager = BaiduPanUploadManager(root, root, resolve_anchor_id=identities.get)
+            with patch.object(manager, "_ensure_worker"):
+                first = manager.enqueue_recording(str(root / "first.mp4"), record_name="旧昵称")
+                renamed = manager.enqueue_recording(str(root / "renamed.mp4"), record_name="新昵称")
+                other = manager.enqueue_recording(str(root / "other.mp4"), record_name="另一位")
+            self.assertEqual(first["remote_dir"], "/apps/LiveRecorder/anchor-first-id")
+            self.assertEqual(renamed["remote_dir"], first["remote_dir"])
+            self.assertNotEqual(other["remote_dir"], first["remote_dir"])
+
     def test_media_presentation_distinguishes_history_from_confirmed_cleanup(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
