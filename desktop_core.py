@@ -265,14 +265,21 @@ class SettingsStore:
             section_end = next(
                 (i for i in range(section_start + 1, len(lines)) if lines[i].strip().startswith("[")), len(lines)
             )
+            canonical_keys = {key.casefold(): key for key in replacements}
             found = set()
+            duplicate_lines = []
             for index in range(section_start + 1, section_end):
                 if "=" not in lines[index] or lines[index].lstrip().startswith(('#', ';')):
                     continue
-                key = lines[index].split("=", 1)[0].strip()
-                if key in replacements:
+                key = canonical_keys.get(lines[index].split("=", 1)[0].strip().casefold())
+                if key in found:
+                    duplicate_lines.append(index)
+                elif key is not None:
                     lines[index] = f"{key} = {replacements[key]}"
                     found.add(key)
+            for index in reversed(duplicate_lines):
+                del lines[index]
+                section_end -= 1
             for key, value in replacements.items():
                 if key not in found:
                     lines.insert(section_end, f"{key} = {value}")
