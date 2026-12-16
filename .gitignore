@@ -171,3 +171,6 @@ cython_debug/
 #.idea/
 
 backup_config/
+
+# Local review / temporary artifacts
+.codex-video-review/
