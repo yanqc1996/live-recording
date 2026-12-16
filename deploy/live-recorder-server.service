@@ -6,6 +6,7 @@ After=network-online.target
 [Service]
 Type=simple
 WorkingDirectory=/opt/live-recorder-server
+Environment=BAIDUPAN_SLICE_SIZE=2000M
 ExecStart=/opt/live-recorder-server/.venv/bin/python -u /opt/live-recorder-server/server_recording.py
 Restart=on-failure
 RestartSec=30
