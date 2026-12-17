@@ -7,6 +7,8 @@ from desktop_app import AppState
 
 
 class ServerState(AppState):
+    enable_live_chat_monitor = False
+
     def _start_gift_monitor(self, record_name: str) -> None:
         pass
 

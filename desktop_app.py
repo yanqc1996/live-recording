@@ -130,6 +130,8 @@ class LazyDouyinInteraction:
 
 
 class AppState:
+    enable_live_chat_monitor = True
+
     def __init__(self):
         self.rooms = RoomStore(PROJECT_ROOT / "config" / "URL_config.ini")
         self.anchors = AnchorStore(PROJECT_ROOT / "config" / "anchors.json")
@@ -153,6 +155,7 @@ class AppState:
         self._disk_stop_triggered = False
         self._replay_candidates: dict[str, dict] = {}
         self._gift_monitors: dict[str, object] = {}
+        self._live_chat_monitor_ids: set[str] = set()
         self._gift_monitor_lock = threading.RLock()
         self.uploads = BaiduPanUploadManager(
             PROJECT_ROOT, BUNDLE_ROOT, resolve_anchor_id=self.anchors.find_id_by_name,
@@ -438,6 +441,8 @@ class AppState:
         anchor_id = self.anchors.find_id_by_name(record_name)
         with self._gift_monitor_lock:
             manager = self._gift_monitors.pop(anchor_id or "", None)
+            if hasattr(self, "_live_chat_monitor_ids"):
+                self._live_chat_monitor_ids.discard(anchor_id or "")
         if manager and manager != "shared":
             try:
                 manager.stop_listening()
@@ -447,10 +452,106 @@ class AppState:
         if anchor_id:
             self._chat_call('end', anchor_id, 'recording')
 
+    def _start_live_chat_monitor(self, anchor: dict, live_room: dict | None = None) -> bool:
+        if not getattr(self, "enable_live_chat_monitor", True):
+            return False
+        if not hasattr(self, "_gift_monitor_lock") or not hasattr(self, "_gift_monitors"):
+            return False
+        anchor_id = str(anchor.get("id") or "").strip()
+        if not anchor_id:
+            return False
+        record_name = str(anchor.get("name") or "主播").strip() or "主播"
+        room_url = str((live_room or {}).get("room_url") or anchor.get("live_url") or "").strip()
+        if not room_url and hasattr(self, "anchors"):
+            try:
+                room_url = self.anchor_live_url(anchor_id)
+            except Exception:
+                room_url = ""
+        if not room_url:
+            return False
+        try:
+            with self._gift_monitor_lock:
+                if anchor_id in self._gift_monitors:
+                    return False
+                context = self.gifts.begin(anchor, room_url)
+                archive_id = self._chat_call('begin', anchor, 'recording', '')
+
+                def record_event(event):
+                    try:
+                        self.gifts.record(event, context)
+                    finally:
+                        disconnected = (
+                            event.get('type') == 'system'
+                            and event.get('message') == '弹幕监听已断开，请重新连接'
+                        )
+                        if disconnected:
+                            with self._gift_monitor_lock:
+                                if anchor_id in getattr(self, "_live_chat_monitor_ids", set()):
+                                    self._gift_monitors.pop(anchor_id, None)
+                                    self._live_chat_monitor_ids.discard(anchor_id)
+                            self._chat_call('end', anchor_id, 'recording', 'interrupted')
+                        elif archive_id:
+                            self._chat_call('record', archive_id, event)
+
+                from desktop_douyin import DouyinInteractionManager
+                manager = DouyinInteractionManager(on_event=record_event)
+                self._gift_monitors[anchor_id] = manager
+                if not hasattr(self, "_live_chat_monitor_ids"):
+                    self._live_chat_monitor_ids = set()
+                self._live_chat_monitor_ids.add(anchor_id)
+                manager.start_listening(room_url, room_identity={**anchor})
+            self.recorder._append_log(f"桌面控制台：已自动开始 {record_name} 的纯监听弹幕归档与礼物统计（未录视频）")
+            return True
+        except Exception as exc:
+            with self._gift_monitor_lock:
+                self._gift_monitors.pop(anchor_id, None)
+                if hasattr(self, "_live_chat_monitor_ids"):
+                    self._live_chat_monitor_ids.discard(anchor_id)
+            self._chat_call('end', anchor_id, 'recording', 'failed')
+            self.recorder._append_log(f"桌面控制台：{record_name} 纯监听弹幕归档启动失败：{exc}")
+            return False
+
+    def _stop_live_chat_monitor(self, anchor_id: str, record_name: str = "") -> None:
+        if not hasattr(self, "_gift_monitor_lock") or not hasattr(self, "_gift_monitors"):
+            return
+        with self._gift_monitor_lock:
+            live_ids = getattr(self, "_live_chat_monitor_ids", None)
+            if not live_ids or anchor_id not in live_ids:
+                return
+            live_ids.discard(anchor_id)
+            manager = self._gift_monitors.pop(anchor_id, None)
+        if manager and manager != "shared":
+            try:
+                manager.stop_listening()
+                label = record_name or anchor_id
+                self.recorder._append_log(f"桌面控制台：{label} 已下播，已结束纯监听弹幕归档与礼物统计")
+            except Exception:
+                pass
+        self._chat_call('end', anchor_id, 'recording')
+
+    def _sync_live_chat_monitor(self, anchor: dict, live_room: dict | None = None) -> None:
+        if not getattr(self, "enable_live_chat_monitor", True):
+            return
+        if not hasattr(self, "_gift_monitor_lock") or not hasattr(self, "_gift_monitors"):
+            return
+        anchor_id = str(anchor.get("id") or "").strip()
+        if not anchor_id:
+            return
+        record_name = str(anchor.get("name") or "").strip()
+        enabled = bool(anchor.get("enabled_recording", True))
+        is_live = bool((live_room or {}).get("is_live")) or anchor.get("last_live_status") == "live"
+        is_offline = (live_room is not None and live_room.get("is_live") is False) or anchor.get("last_live_status") == "offline"
+        if enabled and not self.recorder.is_running and is_live:
+            self._start_live_chat_monitor(anchor, live_room)
+        elif not enabled or is_offline:
+            self._stop_live_chat_monitor(anchor_id, record_name)
+
     def stop_all_gift_monitors(self) -> None:
         with self._gift_monitor_lock:
             managers = list(self._gift_monitors.values())
             self._gift_monitors.clear()
+            if hasattr(self, "_live_chat_monitor_ids"):
+                self._live_chat_monitor_ids.clear()
         for manager in managers:
             try:
                 manager.stop_listening()
@@ -567,9 +668,11 @@ class AppState:
             for future in as_completed([pool.submit(check, anchor) for anchor in anchors]):
                 item = future.result()
                 results.append(item)
-                if item['ok'] and self.recorder.is_running and item['anchor'].get('enabled_recording', True):
-                    self.sync_recording_rooms()
-                    self.recorder.observe_anchor(item['anchor'])
+                if item['ok']:
+                    if self.recorder.is_running and item['anchor'].get('enabled_recording', True):
+                        self.sync_recording_rooms()
+                        self.recorder.observe_anchor(item['anchor'])
+                    self._sync_live_chat_monitor(item['anchor'], item.get('live_room'))
         self.sync_recording_rooms()
         return {"results": results, "anchors": self.anchors.list(), "rooms": self.rooms.list(), "checked_at": int(time.time())}
 

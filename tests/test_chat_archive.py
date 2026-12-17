@@ -200,5 +200,103 @@ class ChatArchiveTests(unittest.TestCase):
         finally:
             server.shutdown();server.server_close();thread.join(timeout=2)
 
+    def test_monitor_only_live_status_auto_archives_chat_and_stops_on_offline(self):
+        state = AppState.__new__(AppState)
+        anchor = {
+            'id': 'anchor-a',
+            'name': '主播甲',
+            'live_url': 'https://live.douyin.com/123',
+            'enabled_recording': True,
+            'last_live_status': 'live',
+        }
+        state.chat_archive = self.archive
+        state.anchors = Mock()
+        state.anchors.list.return_value = [anchor]
+        state.rooms = Mock()
+        state.rooms.list.return_value = []
+        state.gifts = Mock()
+        state.recorder = Mock(is_running=False)
+        state._gift_monitor_lock = threading.RLock()
+        state._gift_monitors = {}
+        state._live_chat_monitor_ids = set()
+        state.sync_recording_rooms = Mock()
+        state.resolve_anchor = Mock(return_value=(anchor, {'is_live': True, 'room_url': 'https://live.douyin.com/123'}))
+
+        with patch('desktop_douyin.DouyinInteractionManager') as manager:
+            state.check_anchors_live_status()
+            manager.assert_called_once()
+            manager.return_value.start_listening.assert_called_once_with(
+                'https://live.douyin.com/123', room_identity={**anchor}
+            )
+            callback = manager.call_args.kwargs['on_event']
+            callback(self.event('纯监听弹幕', 'm-live-1'))
+            self.assertEqual(self.archive.sessions()['sessions'][0]['count'], 1)
+            self.assertEqual(self.archive.sessions()['sessions'][0]['state'], 'recording')
+
+            # Second poll while still live does not duplicate listener
+            state.check_anchors_live_status()
+            self.assertEqual(manager.call_count, 1)
+
+            # Anchor goes offline -> stops listener and completes archive
+            offline_anchor = {**anchor, 'last_live_status': 'offline'}
+            state.anchors.list.return_value = [offline_anchor]
+            state.resolve_anchor = Mock(return_value=(offline_anchor, {'is_live': False}))
+            state.check_anchors_live_status()
+            manager.return_value.stop_listening.assert_called_once()
+            self.assertEqual(self.archive.sessions()['sessions'][0]['state'], 'completed')
+            self.assertNotIn('anchor-a', state._gift_monitors)
+
+    def test_monitor_only_chat_reconnects_after_disconnect_and_respects_disabled_or_server(self):
+        from server_recording import ServerState
+
+        state = AppState.__new__(AppState)
+        anchor = {
+            'id': 'anchor-a',
+            'name': '主播甲',
+            'live_url': 'https://live.douyin.com/123',
+            'enabled_recording': True,
+            'last_live_status': 'live',
+        }
+        state.chat_archive = self.archive
+        state.anchors = Mock()
+        state.anchors.list.return_value = [anchor]
+        state.rooms = Mock()
+        state.rooms.list.return_value = []
+        state.gifts = Mock()
+        state.recorder = Mock(is_running=False)
+        state._gift_monitor_lock = threading.RLock()
+        state._gift_monitors = {}
+        state._live_chat_monitor_ids = set()
+        state.sync_recording_rooms = Mock()
+        state.resolve_anchor = Mock(return_value=(anchor, {'is_live': True, 'room_url': 'https://live.douyin.com/123'}))
+
+        with patch('desktop_douyin.DouyinInteractionManager') as manager:
+            state.check_anchors_live_status()
+            callback = manager.call_args.kwargs['on_event']
+            callback({'type': 'system', 'message': '弹幕监听已断开，请重新连接'})
+            self.assertEqual(self.archive.sessions()['sessions'][0]['state'], 'interrupted')
+            self.assertNotIn('anchor-a', state._gift_monitors)
+
+            # Next poll while still live reconnects cleanly
+            state.check_anchors_live_status()
+            self.assertEqual(manager.call_count, 2)
+
+            # Disabled anchor stops existing monitor-only session
+            disabled_anchor = {**anchor, 'enabled_recording': False}
+            state.anchors.list.return_value = [disabled_anchor]
+            state.resolve_anchor = Mock(return_value=(disabled_anchor, {'is_live': True, 'room_url': 'https://live.douyin.com/123'}))
+            state.check_anchors_live_status()
+            self.assertNotIn('anchor-a', state._gift_monitors)
+
+        # ServerState keeps live chat monitoring disabled
+        server_state = ServerState.__new__(ServerState)
+        server_state.recorder = Mock(is_running=False)
+        server_state._gift_monitor_lock = threading.RLock()
+        server_state._gift_monitors = {}
+        server_state._live_chat_monitor_ids = set()
+        with patch('desktop_douyin.DouyinInteractionManager') as manager:
+            server_state._sync_live_chat_monitor(anchor, {'is_live': True, 'room_url': 'https://live.douyin.com/123'})
+            manager.assert_not_called()
+
 
 if __name__=='__main__':unittest.main()
