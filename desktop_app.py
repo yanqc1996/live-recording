@@ -337,7 +337,7 @@ class AppState:
             record_name = normalize_recorder_anchor_name(candidate_match.group("name"))
             self._recording_candidates[record_name] = {
                 "record_name": record_name,
-                "anchor_id": self.anchors.find_id_by_name(record_name),
+                "anchor_id": self.anchors.find_id_by_name(record_name) if hasattr(self, "anchors") else None,
                 "save_file_path": candidate_match.group("path").strip(),
                 "created_at": time.time(),
                 "settings": dict(self.settings.load()),
