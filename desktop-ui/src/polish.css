@@ -244,7 +244,7 @@
 /* Keep the expanded details in the layout so they cannot cover the anchor rows. */
 .miniShell.expanded .miniPanel { overflow-y:auto; overscroll-behavior:contain; }
 .miniShell.expanded .miniPanel > * { flex-shrink:0; }
-.miniShell.expanded .miniAnchorList { flex:1 1 0; min-height:96px; overflow-y:auto; }
+.miniShell.expanded .miniAnchorList { flex:1 1 0; min-height:100px; overflow-y:auto; }
 .miniShell.expanded .miniMore { max-height:none; overflow:visible; }
 .miniShell.expanded .miniChatFeed,
 .miniShell.expanded .miniMoreContent {
