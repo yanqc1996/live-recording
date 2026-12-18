@@ -23,6 +23,42 @@ def require_binary(name: str) -> Path:
     return Path(resolved).resolve()
 
 
+def _is_self_contained_macos_binary(binary: Path) -> bool:
+    if sys.platform != "darwin":
+        return True
+    result = subprocess.run(["otool", "-L", str(binary)], capture_output=True, text=True, check=False)
+    if result.returncode != 0:
+        return True
+    for line in result.stdout.splitlines()[1:]:
+        dep = line.strip().split(" ", 1)[0]
+        if not dep:
+            continue
+        if dep.startswith("@") or dep.startswith("/opt/homebrew/") or dep.startswith("/usr/local/"):
+            return False
+    return True
+
+
+def require_node_binary() -> Path:
+    candidates: list[Path] = []
+    seen: set[Path] = set()
+    for raw in [shutil.which("node"), "/usr/local/bin/node", "/opt/homebrew/bin/node"]:
+        if not raw:
+            continue
+        path = Path(raw).resolve()
+        if path.exists() and path not in seen:
+            seen.add(path)
+            candidates.append(path)
+    if not candidates:
+        raise SystemExit("缺少构建依赖：node")
+    for candidate in candidates:
+        if _is_self_contained_macos_binary(candidate):
+            return candidate
+    raise SystemExit(
+        "未找到独立可分发的 Node 二进制（候选均依赖外部动态库，如 Homebrew @rpath/libnode）："
+        + ", ".join(str(p) for p in candidates)
+    )
+
+
 def main() -> None:
     if os.environ.get("LIVERECORDER_CLEAN_BUILD_ENV") != "1":
         venv_python = BUILD_VENV / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
@@ -42,7 +78,7 @@ def main() -> None:
     except ImportError as exc:
         raise SystemExit("请先执行：python3 -m pip install -r requirements-build.txt") from exc
 
-    node = require_binary("node")
+    node = require_node_binary()
     ffmpeg = Path(imageio_ffmpeg.get_ffmpeg_exe()).resolve()
     if not ffmpeg.exists():
         raise SystemExit("无法取得可分发的 FFmpeg 二进制")
@@ -103,6 +139,12 @@ def main() -> None:
     if os.name != "nt":
         (bin_dir / node_name).chmod(0o755)
         (bin_dir / ffmpeg_name).chmod(0o755)
+
+    node_check = subprocess.run([str(bin_dir / node_name), "-v"], capture_output=True, text=True, check=False)
+    if node_check.returncode != 0:
+        raise SystemExit(
+            f"内置 Node 自检失败（退出码 {node_check.returncode}）：{(node_check.stderr or node_check.stdout).strip()}"
+        )
 
     runtime = BUILD_ROOT / RUNTIME_NAME / (f"{RUNTIME_NAME}.exe" if os.name == "nt" else RUNTIME_NAME)
     if not runtime.exists():
