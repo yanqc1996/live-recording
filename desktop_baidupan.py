@@ -214,13 +214,25 @@ class BaiduPanUploadManager:
                 continue
         return result
 
+    @staticmethod
+    def _expand_cleanup_paths(paths: list[str]) -> list[str]:
+        expanded: list[str] = []
+        for value in paths:
+            if not value:
+                continue
+            path = Path(str(value))
+            expanded.append(str(path))
+            if path.suffix.lower() == ".ts":
+                expanded.append(str(path.with_suffix(".mp4")))
+        return list(dict.fromkeys(expanded))
+
     def _remember_cleanup(self, item: dict) -> None:
         if not (item.get("status") == "success" and item.get("remote_verified")
                 and item.get("delete_after_upload") and not item.get("local_deleted")):
             return
         ledger = self._load_cleanup()
         entry = dict(item)
-        paths = list(item.get("uploaded_files") or [item.get("save_file_path")]) + list(item.get("cleanup_paths") or [])
+        paths = list(item.get("uploaded_files") or [item.get("save_file_path")]) + self._expand_cleanup_paths(list(item.get("cleanup_paths") or []))
         entry["file_snapshots"] = (item.get("file_snapshots") or ledger.get(item["id"], {}).get("file_snapshots")
                                    or self._file_snapshot([p for p in paths if p]))
         ledger[item["id"]] = entry
@@ -797,7 +809,8 @@ class BaiduPanUploadManager:
         source_files = sorted(glob.glob(pattern)) if '*' in pattern else [primary]
         converted_files = sorted(glob.glob(str(Path(pattern).with_suffix('.mp4'))))
         preferred = converted_files if item.get('converts_to_mp4') and str(item.get('save_type')).upper() == 'TS' and converted_files else source_files
-        candidates = source_files + converted_files + list(item.get('cleanup_paths') or [])
+        cleanup_targets = self._expand_cleanup_paths(list(item.get('cleanup_paths') or []))
+        candidates = source_files + converted_files + cleanup_targets
         initial_snapshots = self._file_snapshot(candidates)
         expected_uploads = [value for value in preferred if value in initial_snapshots]
         if getattr(sys, "frozen", False):
@@ -901,11 +914,13 @@ class BaiduPanUploadManager:
                 self._verify_remote_paths(item, uploaded_files, initial_snapshots)
                 if self._queue_status(item['id']) in {'paused', 'cancelled'}:
                     return
-                current = self._file_snapshot(list(initial_snapshots))
-                if current != initial_snapshots:
+                uploaded_snapshots = {key: initial_snapshots[key] for key in uploaded_files if key in initial_snapshots}
+                current_uploaded = self._file_snapshot(list(uploaded_snapshots))
+                if current_uploaded != uploaded_snapshots:
                     raise ValueError('上传过程中本地文件发生变化，已保留本地文件')
+                final_snapshots = {**self._file_snapshot(cleanup_targets), **uploaded_snapshots}
                 self._finish_item(item["id"], "success", "", remote_verified=True, uploaded_files=uploaded_files,
-                                  file_snapshots=initial_snapshots)
+                                  file_snapshots=final_snapshots)
                 self._append_log(f"上传完成：{item.get('save_file_path')}")
                 self._cleanup_uploaded_files()
             else:
@@ -931,7 +946,7 @@ class BaiduPanUploadManager:
                     item["remote_verified"] = bool(remote_verified)
                     if remote_verified:
                         item.update(remote_checked_at=int(time.time()), verification_version=1)
-                        item['file_snapshots'] = file_snapshots if file_snapshots is not None else self._file_snapshot([*(uploaded_files or []), *(item.get('cleanup_paths') or [])])
+                        item['file_snapshots'] = file_snapshots if file_snapshots is not None else self._file_snapshot([*(uploaded_files or []), *self._expand_cleanup_paths(list(item.get('cleanup_paths') or []))])
                     if uploaded_files:
                         item["uploaded_files"] = list(dict.fromkeys(uploaded_files))
                         history = self._load_history()
@@ -956,7 +971,7 @@ class BaiduPanUploadManager:
                 entries[queued["id"]] = {**queued, **retained} if queued.get('status') == 'success' and retained.get('updated_at') == queued.get('updated_at') else queued
             protected = {str(p) for queued in queue if queued.get("status") in {"pending", "uploading", "paused"}
                          for p in [*(queued.get("uploaded_files") or [queued.get("save_file_path")]),
-                                   *(queued.get("cleanup_paths") or [])] if p}
+                                   *self._expand_cleanup_paths(list(queued.get("cleanup_paths") or []))] if p}
             changed = False
             ledger_changed = False
             now = time.time()
@@ -968,7 +983,7 @@ class BaiduPanUploadManager:
                         ledger_changed = True
                     continue
                 paths = [Path(str(value)) for value in item.get("uploaded_files") or [item.get("save_file_path") or ""]]
-                paths.extend(Path(str(value)) for value in item.get("cleanup_paths") or [])
+                paths.extend(Path(str(value)) for value in self._expand_cleanup_paths(list(item.get("cleanup_paths") or [])))
                 paths = list(dict.fromkeys(paths))
                 existing = [path for path in paths if path.exists() and path.is_file()]
                 if any(str(path) in protected or path.is_symlink() for path in existing):

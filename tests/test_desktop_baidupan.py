@@ -421,6 +421,36 @@ class BaiduPanUploadManagerTest(unittest.TestCase):
             self.assertFalse(first.exists())
             self.assertFalse(second.exists())
 
+    def test_merged_upload_cleans_mp4_segments_converted_after_enqueue(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            first_ts = root / "recording_000.ts"
+            second_ts = root / "recording_001.ts"
+            first_mp4 = root / "recording_000.mp4"
+            second_mp4 = root / "recording_001.mp4"
+            merged = root / "recording_完整.ts"
+            for path in (first_ts, second_ts, merged):
+                path.write_bytes(b"video")
+            manager = BaiduPanUploadManager(root, root)
+            manager._ensure_worker = lambda: None
+            manager.save_config({"enabled": True, "auto_upload": True})
+
+            result = manager.replace_segments_with_merged(str(merged), [str(first_ts), str(second_ts)], "主播")
+            item = result["item"]
+
+            # Simulate main.py converting .ts segments to .mp4 and deleting original .ts after enqueue
+            first_ts.unlink()
+            second_ts.unlink()
+            first_mp4.write_bytes(b"mp4-part-1")
+            second_mp4.write_bytes(b"mp4-part-2")
+
+            manager._finish_item(item["id"], "success", "", remote_verified=True, uploaded_files=[str(merged)])
+            manager.status()
+
+            self.assertFalse(merged.exists())
+            self.assertFalse(first_mp4.exists())
+            self.assertFalse(second_mp4.exists())
+
     def test_reconcile_only_uploads_merged_file_and_marks_segments_archived(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
