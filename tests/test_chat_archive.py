@@ -202,6 +202,7 @@ class ChatArchiveTests(unittest.TestCase):
 
     def test_monitor_only_live_status_auto_archives_chat_and_stops_on_offline(self):
         state = AppState.__new__(AppState)
+        state.enable_live_chat_monitor = True
         anchor = {
             'id': 'anchor-a',
             'name': '主播甲',
@@ -250,6 +251,7 @@ class ChatArchiveTests(unittest.TestCase):
         from server_recording import ServerState
 
         state = AppState.__new__(AppState)
+        state.enable_live_chat_monitor = True
         anchor = {
             'id': 'anchor-a',
             'name': '主播甲',
@@ -288,15 +290,16 @@ class ChatArchiveTests(unittest.TestCase):
             state.check_anchors_live_status()
             self.assertNotIn('anchor-a', state._gift_monitors)
 
-        # ServerState keeps live chat monitoring disabled
-        server_state = ServerState.__new__(ServerState)
-        server_state.recorder = Mock(is_running=False)
-        server_state._gift_monitor_lock = threading.RLock()
-        server_state._gift_monitors = {}
-        server_state._live_chat_monitor_ids = set()
-        with patch('desktop_douyin.DouyinInteractionManager') as manager:
-            server_state._sync_live_chat_monitor(anchor, {'is_live': True, 'room_url': 'https://live.douyin.com/123'})
-            manager.assert_not_called()
+        # Default AppState and ServerState both keep monitor-only auto chat disabled
+        for cls in (AppState, ServerState):
+            passive_state = cls.__new__(cls)
+            passive_state.recorder = Mock(is_running=False)
+            passive_state._gift_monitor_lock = threading.RLock()
+            passive_state._gift_monitors = {}
+            passive_state._live_chat_monitor_ids = set()
+            with patch('desktop_douyin.DouyinInteractionManager') as manager:
+                passive_state._sync_live_chat_monitor(anchor, {'is_live': True, 'room_url': 'https://live.douyin.com/123'})
+                manager.assert_not_called()
 
     def test_server_chat_archive_backup_uploads_finished_sessions_once_and_keeps_local(self):
         from server_recording import _NoopGiftLedger, sync_chat_archives_to_baidupan

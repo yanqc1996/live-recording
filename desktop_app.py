@@ -130,7 +130,7 @@ class LazyDouyinInteraction:
 
 
 class AppState:
-    enable_live_chat_monitor = True
+    enable_live_chat_monitor = False
 
     def __init__(self):
         self.rooms = RoomStore(PROJECT_ROOT / "config" / "URL_config.ini")
