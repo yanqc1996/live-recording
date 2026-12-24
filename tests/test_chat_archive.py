@@ -299,7 +299,11 @@ class ChatArchiveTests(unittest.TestCase):
             manager.assert_not_called()
 
     def test_server_chat_archive_backup_uploads_finished_sessions_once_and_keeps_local(self):
-        from server_recording import sync_chat_archives_to_baidupan
+        from server_recording import _NoopGiftLedger, sync_chat_archives_to_baidupan
+
+        noop_gifts = _NoopGiftLedger()
+        self.assertIsNone(noop_gifts.begin(self.anchor, 'https://live.douyin.com/123'))
+        self.assertIsNone(noop_gifts.record({'type': 'gift', 'gift_name': '火箭'}))
 
         # Active session should NOT be uploaded yet
         active_id = self.archive.begin({'id': 'anc-1', 'name': '主播甲'}, 'recording', '/v/live.ts')

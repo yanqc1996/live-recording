@@ -131,8 +131,23 @@ def sync_chat_archives_to_baidupan(
     return uploaded
 
 
+class _NoopGiftLedger:
+    def begin(self, *args, **kwargs):
+        return None
+
+    def record(self, *args, **kwargs) -> None:
+        return None
+
+    def stats(self, *args, **kwargs) -> dict:
+        return {}
+
+
 class ServerState(AppState):
     enable_live_chat_monitor = False
+
+    def __init__(self):
+        super().__init__()
+        self.gifts = _NoopGiftLedger()
 
 
 def main() -> None:
