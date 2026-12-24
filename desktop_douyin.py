@@ -204,7 +204,9 @@ def _compile_js(filename: str):
     candidates = [root / "douyin_static" / filename, Path(__file__).resolve().parent / "douyin_static" / filename]
     for candidate in candidates:
         if candidate.exists():
-            return execjs.compile(candidate.read_text(encoding="utf-8"), cwd=str(root / "node_modules"))
+            node_modules = root / "node_modules"
+            cwd = str(node_modules if node_modules.exists() else root)
+            return execjs.compile(candidate.read_text(encoding="utf-8"), cwd=cwd)
     raise FileNotFoundError(f"缺少抖音签名脚本：{filename}")
 
 

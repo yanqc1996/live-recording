@@ -298,5 +298,54 @@ class ChatArchiveTests(unittest.TestCase):
             server_state._sync_live_chat_monitor(anchor, {'is_live': True, 'room_url': 'https://live.douyin.com/123'})
             manager.assert_not_called()
 
+    def test_server_chat_archive_backup_uploads_finished_sessions_once_and_keeps_local(self):
+        from server_recording import sync_chat_archives_to_baidupan
+
+        # Active session should NOT be uploaded yet
+        active_id = self.archive.begin({'id': 'anc-1', 'name': '主播甲'}, 'recording', '/v/live.ts')
+        self.archive.record(active_id, self.event('还在播', 'm1'))
+
+        # Finished empty session should NOT be uploaded
+        empty_id = self.archive.begin({'id': 'anc-2', 'name': '主播乙'}, 'recording')
+        self.archive.end('anc-2', 'recording')
+
+        # Finished non-empty session SHOULD be uploaded and kept locally
+        done_id = self.archive.begin({'id': 'anc-3', 'name': '主播丙'}, 'recording')
+        self.archive.record(done_id, self.event('测试弹幕', 'm2'))
+        self.archive.end('anc-3', 'recording')
+
+        state = Mock()
+        state.chat_archive = self.archive
+        state.uploads.load_config.return_value = {
+            'enabled': True, 'auto_upload': True, 'paused': False, 'remote_dir': '/apps/LiveRecorder',
+        }
+        sync_file = Path(self.temporary.name) / 'chat_baidupan_sync.json'
+        uploads = []
+        mkdirs = []
+
+        def fake_upload(local_path, remote_path):
+            uploads.append((local_path.name, remote_path))
+            return True, ''
+
+        count1 = sync_chat_archives_to_baidupan(
+            state, sync_path=sync_file, upload_fn=fake_upload, mkdir_fn=mkdirs.append,
+        )
+        self.assertEqual(count1, 1)
+        self.assertEqual(mkdirs, ['/apps/LiveRecorder/anchor-anc-3/chat'])
+        self.assertEqual(len(uploads), 2)
+        self.assertTrue(uploads[0][1].startswith('/apps/LiveRecorder/anchor-anc-3/chat/主播丙_'))
+        self.assertTrue(uploads[0][1].endswith('.jsonl'))
+        self.assertTrue(uploads[1][1].endswith('.json'))
+        # Local files must remain intact
+        self.assertTrue((self.root / f'{done_id}.jsonl').exists())
+        self.assertTrue((self.root / f'{done_id}.json').exists())
+
+        # Second run is idempotent
+        count2 = sync_chat_archives_to_baidupan(
+            state, sync_path=sync_file, upload_fn=fake_upload, mkdir_fn=mkdirs.append,
+        )
+        self.assertEqual(count2, 0)
+        self.assertEqual(len(uploads), 2)
+
 
 if __name__=='__main__':unittest.main()
